@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "test": "npm run test:schema && npm run test:tools",
     "test:tools": "node --experimental-strip-types lib/retail/tools.test.mts",
-    "test:schema": "node --experimental-strip-types lib/db/schema.test.mts"
+    "test:schema": "node --experimental-strip-types lib/db/schema.test.mts",
+    "db:local": "node --experimental-strip-types scripts/db-local.mts"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.196",
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-socket": "^0.3.1",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/node": "^20",
     "@types/react": "^19",

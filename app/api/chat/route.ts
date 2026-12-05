@@ -69,10 +69,33 @@ export async function POST(req: Request) {
     sendReasoning: false,
     onError: (error) => {
       // The message from a failed model or database call can carry a
-      // connection string or a provider detail. The customer gets a
-      // sentence; the operator gets the log.
+      // connection string or a provider detail, so a customer never sees it.
+      // The operator gets the whole thing in the log.
       console.error("[chat]", error);
-      return "Something went wrong reaching the retailer's systems. Nothing above this point is affected.";
+
+      // Outside production, say what is actually wrong. Found by running the
+      // thing: the first failure anyone hits on a fresh clone is the Gateway
+      // having no credentials, and "something went wrong" sends them reading
+      // the database code instead of linking their project. In production the
+      // same error gets the generic sentence, because telling a member of the
+      // public which upstream is unauthenticated tells them nothing they
+      // need and something an attacker would like.
+      if (process.env.NODE_ENV !== "production") {
+        const detail = error instanceof Error ? error.message : String(error);
+        if (/oidc|unauthor|authentication|api key|AI_GATEWAY/i.test(detail)) {
+          return (
+            "The AI Gateway has no credentials in this environment. Run " +
+            "`npx vercel link` then `vercel env pull`, or set " +
+            "AI_GATEWAY_API_KEY. See the README."
+          );
+        }
+        return `Development error (not shown in production): ${detail}`;
+      }
+
+      return (
+        "Something went wrong reaching the retailer's systems. Nothing " +
+        "above this point is affected."
+      );
     },
   });
 }

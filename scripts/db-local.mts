@@ -1,0 +1,58 @@
+/**
+ * A throwaway stand-in for the retailer's Postgres, for local development.
+ *
+ *   npm run db:local
+ *
+ * This serves PGlite -- Postgres compiled to WASM -- over the real Postgres
+ * wire protocol on a TCP port, so `postgres.js` connects to it exactly as it
+ * would to RDS. Schema and seed are applied on start. Nothing is installed
+ * and nothing persists: stop it and the data is gone.
+ *
+ * Why this exists: a reviewer should be able to clone the repo and have the
+ * assistant working, without provisioning a database first. The deployed
+ * demo still points at a hosted Postgres, because a function that keeps its
+ * database in memory loses it on every cold start -- which is precisely why
+ * this script is for development and says so.
+ *
+ * It does not weaken the architecture being presented. The whole point is
+ * that the retailer's data stays in the retailer's estate; a local
+ * stand-in is a stand-in either way, and this one costs nothing to run.
+ */
+import { PGlite } from "@electric-sql/pglite";
+import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
+import { readFile } from "node:fs/promises";
+
+const PORT = Number(process.env.PGLITE_PORT ?? 5432);
+
+const db = new PGlite();
+for (const file of ["schema.sql", "seed.sql"]) {
+  const path = new URL(`../lib/db/${file}`, import.meta.url);
+  await db.exec(await readFile(path, "utf8"));
+  console.log(`applied ${file}`);
+}
+
+const [counts] = (
+  await db.query<Record<string, number>>(`
+    select (select count(*)::int from products)  as products,
+           (select count(*)::int from variants)  as variants,
+           (select count(*)::int from inventory) as inventory,
+           (select count(*)::int from prices)    as prices,
+           (select count(*)::int from orders)    as orders
+  `)
+).rows;
+console.log("rows:", counts);
+
+const server = new PGLiteSocketServer({ db, port: PORT, host: "127.0.0.1" });
+await server.start();
+
+console.log(
+  `\nlistening on 127.0.0.1:${PORT}\n\n` +
+    `  RETAILER_DATABASE_URL="postgres://postgres@127.0.0.1:${PORT}/postgres"\n\n` +
+    `In-memory and not persisted. Stop with Ctrl-C.`,
+);
+
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    void server.stop().then(() => db.close()).then(() => process.exit(0));
+  });
+}

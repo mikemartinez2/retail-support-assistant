@@ -144,30 +144,50 @@ part under test — and the gap is worth asking about.
 npm install
 ```
 
-Point it at a Postgres that is **not** hosted on Vercel, then load the schema and demo
-data:
+The model is reached through the AI Gateway, so the one credential you need is a Vercel
+link:
 
 ```bash
 cp .env.example .env.local
 ```
 
 ```bash
+npx vercel link && vercel env pull
+```
+
+For the database, either run the throwaway one — Postgres compiled to WASM, served over
+the real wire protocol, schema and seed applied on start, nothing installed:
+
+```bash
+npm run db:local
+```
+
+...or point `RETAILER_DATABASE_URL` at a Postgres that is **not** hosted on Vercel and
+load it yourself:
+
+```bash
 npm run db:setup
 ```
+
+Then:
 
 ```bash
 npm run dev
 ```
 
-The model is reached through the AI Gateway as a bare `provider/model` string, so no
-provider SDK is imported and no provider key exists in this project. On Vercel the
-Gateway authenticates with the deployment's own OIDC token; locally the Vercel CLI's
-stored login is enough.
+The deployed demo needs a hosted Postgres rather than `db:local`, because a function
+that keeps its database in memory loses it on every cold start.
+
+No provider SDK is imported and no provider API key exists in this project: the model is
+a bare `provider/model` string resolved by the Gateway, which on Vercel authenticates
+with the deployment's own OIDC token. Same pattern as the database credential, which is
+the point.
 
 | Command | |
 |---|---|
-| `npm run db:setup` | Applies `lib/db/schema.sql` and `lib/db/seed.sql`, reports row counts |
-| `npm test` | Schema and tool tests against PGlite. No database needed |
+| `npm run db:local` | Throwaway Postgres on 5432, schema and seed loaded. Development only |
+| `npm run db:setup` | Applies `lib/db/schema.sql` and `lib/db/seed.sql` to a real Postgres |
+| `npm test` | Schema and tool tests against PGlite. Needs no database and no model |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run build` | Production build |
 
