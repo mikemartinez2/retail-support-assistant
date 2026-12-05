@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "db:setup": "node --experimental-strip-types scripts/db-setup.mts",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "ai": "^7.1.1",
