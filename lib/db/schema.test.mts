@@ -35,7 +35,7 @@ async function check(name: string, fn: () => Promise<void>) {
   }
 }
 
-const rows = async <T>(q: string, p: unknown[] = []) =>
+const rows = async <T,>(q: string, p: unknown[] = []) =>
   (await db.query<T>(q, p)).rows;
 
 /* ---- the schema loads and the seed lands ------------------------------- */
