@@ -42,3 +42,6 @@ next-env.d.ts
 
 # local env
 .env*.local
+
+# ...but the example is documentation, not a credential, and a reviewer needs it.
+!.env.example

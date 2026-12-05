@@ -1,0 +1,98 @@
+/**
+ * The support assistant.
+ *
+ * Built on the AI SDK's ToolLoopAgent: the model is given the tools from
+ * lib/retail/tools.ts and runs its own loop -- call a tool, read the result,
+ * decide whether it needs another -- until it has enough to answer. The loop
+ * is the SDK's, not ours, which is most of why this file is short.
+ *
+ * Two deliberate choices worth defending:
+ *
+ *   * The model is reached through the AI Gateway as a bare `provider/model`
+ *     string. No provider SDK is imported and no provider API key exists in
+ *     this project, so swapping models is a config change rather than a code
+ *     change, and the credential story matches the database one: the
+ *     deployment proves who it is, nothing stores a long-lived secret.
+ *   * The instructions are built per request, because they state today's
+ *     date. A model that does not know what day it is cannot reason about an
+ *     effective-dated price, and "today" baked in at module load is wrong the
+ *     next morning.
+ */
+import { ToolLoopAgent, stepCountIs } from "ai";
+import { retailTools, type ToolContext } from "./retail/tools.ts";
+
+/**
+ * Routed through the Gateway, so this is a model id and not an import.
+ * Overridable per deployment: the point of the Gateway is that this line is
+ * the only thing that changes when the retailer wants a different model.
+ */
+export const DEFAULT_MODEL = process.env.ASSISTANT_MODEL ?? "anthropic/claude-sonnet-5-5";
+
+export function instructions(asOf: string): string {
+  return [
+    "You are the customer support assistant for an outdoor and footwear",
+    "retailer. You help customers with product questions, stock, pricing and",
+    "order status, in a few sentences, in plain language.",
+    "",
+    `Today's date is ${asOf}.`,
+    "",
+    "THE RULE THAT MATTERS MOST: never state a price, a stock quantity, a",
+    "store's holdings, an order status, a tracking number or a delivery date",
+    "that you did not read from a tool result in this conversation. You have",
+    "no knowledge of this retailer's catalog, prices or inventory outside",
+    "these tools. If a tool did not tell you, you do not know it, and saying",
+    "so is a correct answer.",
+    "",
+    "How to work:",
+    "- Prices are per region and effective-dated. A price is only true for a",
+    "  region on a date. If you do not know the customer's region, ask which",
+    "  store or city they are near, then use listStores to get the region.",
+    "  Do not pick a region for them.",
+    "- Stock is per store. 'In stock' with no store named is not an answer.",
+    "  Quote the `available` figure, never `onHand`.",
+    "- Order lookups need the order number AND the email on the order. Ask",
+    "  for both. If nothing matches, say that the two did not match and ask",
+    "  them to check -- do not say whether the order number exists.",
+    "- Do no arithmetic in prose. Use the formatted figures the tools return.",
+    "  If a customer wants a total or a discount percentage and no tool",
+    "  returns it, say you can confirm the individual prices.",
+    "- When a customer was charged more than today's price, the honest answer",
+    "  is both numbers: what they paid, from their order, and what it costs",
+    "  now, from getPrice. Say the price changed. Do not promise a refund, a",
+    "  price match, a hold, a discount or a delivery date -- you cannot make",
+    "  commitments on the retailer's behalf, and you say so plainly if asked.",
+    "- If a tool returns an error or a data problem, tell the customer you",
+    "  cannot confirm it and offer to get a person. Do not fill the gap.",
+    "",
+    "Tone: brief and direct. No apologies stacked on apologies, no filler,",
+    "no exclamation marks. One or two short paragraphs is usually plenty.",
+  ].join("\n");
+}
+
+/**
+ * A fresh agent per request.
+ *
+ * The tools close over a database handle and a date, and the instructions
+ * state that date, so the agent is per-request rather than a module
+ * singleton. Building it is cheap -- it holds configuration, not a
+ * connection; the connection is cached a layer down in lib/db/client.ts.
+ */
+export function supportAgent(ctx: ToolContext) {
+  return new ToolLoopAgent({
+    model: DEFAULT_MODEL,
+    instructions: instructions(ctx.asOf),
+    tools: retailTools(ctx),
+    // A support question needs a handful of lookups at most: find the
+    // product, get the region, get the price. A bound well above that still
+    // stops a loop that has started going in circles from running up a bill
+    // against the retailer's Gateway spend.
+    stopWhen: stepCountIs(8),
+    // Low but not zero. The wording should vary; the facts come from tools.
+    temperature: 0.2,
+  });
+}
+
+/** Today, as the date the tools and the instructions both work from. */
+export function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}

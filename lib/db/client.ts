@@ -1,5 +1,5 @@
 import postgres from "postgres";
-import { getDatabaseCredential } from "../credentials";
+import { getDatabaseCredential } from "../credentials.ts";
 
 /**
  * The connection to the retailer's database.
@@ -54,3 +54,22 @@ export async function db() {
   }
   return client!;
 }
+
+/**
+ * The retailer's database as a `Rows` function, which is the only interface
+ * lib/retail/queries.ts asks for.
+ *
+ * `unsafe` names the fact that the SQL text is not built by the tagged
+ * template -- it is a constant in queries.ts. The VALUES still travel as
+ * parameters, so nothing the model or the customer typed is ever
+ * concatenated into a statement. Being explicit about that is the point of
+ * keeping all the SQL in one file: the set of statements this application can
+ * run is fixed at build time and can be read in full.
+ */
+export const queryRows = async <T,>(
+  sql: string,
+  params: unknown[] = [],
+): Promise<T[]> => {
+  const client = await db();
+  return (await client.unsafe(sql, params as never[])) as unknown as T[];
+};

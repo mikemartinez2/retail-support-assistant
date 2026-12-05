@@ -95,10 +95,48 @@ preference — a wrong price is a legal problem.
 
 ---
 
-## Status
+## How the rule is enforced
 
-Early. See the commit history: the scenario and the boundary were written down before any
-feature code, which is the order the decisions actually happened in.
+Not by asking the model nicely. In four layers, each one narrower than the last:
+
+| Layer | File | What it makes impossible |
+|---|---|---|
+| The credential | `lib/credentials.ts` | The app holds no password. In production the credential is issued per workload, expires in minutes, and is read-only in the database grant |
+| The SQL | `lib/retail/queries.ts` | Every statement the app can run is a constant in one file, all of them `SELECT`. Values travel as parameters. There is no path from model output to a statement |
+| The tools | `lib/retail/tools.ts` | The only things the model can do. Money comes back pre-formatted so the model never divides by 100; "no price on file" comes back as an error that says *do not estimate one* |
+| The instructions | `lib/agent.ts` | The weakest layer, and the only one a clever customer could argue with — which is why the three below it do the real work |
+
+The fourth layer is the one everybody writes and the one nobody should rely on. That
+ordering is the point.
+
+### The awkward cases are the tested ones
+
+`npm test` runs the schema and the real tool objects against Postgres compiled to WASM
+(PGlite) — in-process, no Docker, no fixture database, so it runs in CI and on a laptop
+with nothing installed.
+
+What it pins down:
+
+- A price is only true for a **region** and a **date**. The same shell is $279 in the
+  south today, $319 in the mountains, and was $319 in the south three weeks ago. Same
+  tool, same data, different answers
+- Two prices in force at once is reported as **a data problem in the retailer's price
+  table**, not silently resolved to the first row
+- A region with no price returns an error, never an estimate
+- `available` is on-hand minus reserved, computed in SQL. Reserved stock belongs to
+  somebody else's order
+- An order needs the order number **and** the matching email. The check is in the `WHERE`
+  clause, because the model decides when to call that tool based on text a stranger typed
+- A wrong email and a non-existent order return the **identical** refusal, so nobody can
+  confirm an order number exists by watching which error comes back
+- The price a customer was charged really does differ from today's price — otherwise the
+  hardest demo question quietly stops demonstrating anything
+
+What it does **not** test: whether the model follows its instructions. That needs a model
+and costs money per run. The tools are the part that can be held still, so they are the
+part under test — and the gap is worth asking about.
+
+---
 
 ## Running it
 
@@ -106,6 +144,36 @@ feature code, which is the order the decisions actually happened in.
 npm install
 ```
 
+Point it at a Postgres that is **not** hosted on Vercel, then load the schema and demo
+data:
+
+```bash
+cp .env.example .env.local
+```
+
+```bash
+npm run db:setup
+```
+
 ```bash
 npm run dev
 ```
+
+The model is reached through the AI Gateway as a bare `provider/model` string, so no
+provider SDK is imported and no provider key exists in this project. On Vercel the
+Gateway authenticates with the deployment's own OIDC token; locally the Vercel CLI's
+stored login is enough.
+
+| Command | |
+|---|---|
+| `npm run db:setup` | Applies `lib/db/schema.sql` and `lib/db/seed.sql`, reports row counts |
+| `npm test` | Schema and tool tests against PGlite. No database needed |
+| `npm run typecheck` | `tsc --noEmit` |
+| `npm run build` | Production build |
+
+### One wrinkle worth knowing
+
+Relative imports carry an explicit `.ts` extension. Next resolves extensionless imports
+like a bundler; Node's ESM loader does not guess, and the tests run under Node's native
+type stripping rather than a test framework. Explicit extensions are the one spelling
+both accept, which keeps the tests running the same files the app runs.
