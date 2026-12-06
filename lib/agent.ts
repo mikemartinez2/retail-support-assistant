@@ -25,8 +25,15 @@ import { retailTools, type ToolContext } from "./retail/tools.ts";
  * Routed through the Gateway, so this is a model id and not an import.
  * Overridable per deployment: the point of the Gateway is that this line is
  * the only thing that changes when the retailer wants a different model.
+ *
+ * The fallback is a free-tier model so that a reviewer who clones this and
+ * sets nothing gets a working assistant rather than a billing error on their
+ * first question. It is not the model I would put in front of a customer: a
+ * frontier model is better at holding the "say you cannot confirm it" rule
+ * when someone is deliberately arguing with it. Set ASSISTANT_MODEL to
+ * change it, and nothing else in this repository has to change.
  */
-export const DEFAULT_MODEL = process.env.ASSISTANT_MODEL ?? "anthropic/claude-sonnet-5-5";
+export const DEFAULT_MODEL = process.env.ASSISTANT_MODEL ?? "openai/gpt-oss-120b";
 
 export function instructions(asOf: string): string {
   return [

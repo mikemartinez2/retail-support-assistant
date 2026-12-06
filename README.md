@@ -377,11 +377,23 @@ a bare `provider/model` string resolved by the Gateway, which on Vercel authenti
 with the deployment's own OIDC token. Same pattern as the database credential, which is
 the point.
 
+**Which model this is running, since a demo should say.** The deployed version is set to
+`openai/gpt-oss-120b`, which is on the Gateway's free tier. It handles the four-step
+tool chain the demo depends on, and it is not the model I would ship to a customer. A
+frontier model holds the "I cannot confirm that" discipline better under a question
+designed to talk it out of the rule, and that discipline is most of the product.
+
+Changing it is one environment variable and no code, which is the part of the Gateway
+worth noticing. The same swap is how a customer moves providers after a price change or
+an outage, and how you run an eval across three models before picking one. I would rather
+show the seam working on a cheap model than claim a good one and have the reviewer take
+my word for it.
+
 | Command | |
 |---|---|
-| `npm run db:local` | Throwaway Postgres on 5432. Development only |
+| `npm run db:local` | Throwaway Postgres on 5432, `PGLITE_PORT` to move it. Development only |
 | `npm run db:setup` | Retailer schema and seed, assistant schema, auth tables, demo users. Idempotent |
-| `npm test` | 30 tests against PGlite in-process. Needs no database and no model |
+| `npm test` | 41 tests against PGlite in-process. Needs no database and no model |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | |
 | `npm run build` | Production build |
