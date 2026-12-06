@@ -103,6 +103,66 @@ is a claim that survives the follow-up question. "Nothing leaves" does not.
 
 ---
 
+## Who is asking, and why the model is not allowed to answer that
+
+The first version of the order tool took an email address as a parameter:
+
+```ts
+getOrder({ orderId: "SO-558201", email: "dana.reyes@example.com" })
+```
+
+It read well and it was wrong. The model chose what went in that field, from
+text a stranger typed, so the email was a password and a guessable one. A
+customer who knew an order number could ask for somebody else's order, and so
+could a prompt injection. Worse, the assistant had to ask people for an email
+to "verify" them, which is exactly the habit a phishing page relies on.
+
+Now the signature is:
+
+```ts
+getOrder({ orderId: "SO-558201" })
+```
+
+The customer comes from the session, read from the request cookies on the
+server before the agent exists. `listMyOrders` takes no arguments at all. A
+prompt injection can make the model say anything; it cannot make it *be*
+someone else, because whose data to read was never the model's to decide.
+
+Two of the tests exist specifically to hold that line: one signs in as one
+customer and asks for another customer's real order number, and one asserts
+that the refusal is byte-identical to the refusal for an order that does not
+exist, so nobody can confirm an order number by watching which error comes
+back. There is also a test asserting the tool's input schema has exactly one
+field, because if an `email` parameter ever reappears the hole reopens
+quietly.
+
+### Two stores, not one
+
+Signing in means storing something, and where it gets stored is a boundary
+question.
+
+| Store | Holds | Owner | Access |
+|---|---|---|---|
+| The retailer's Postgres | Pricing, inventory, orders | Them, in their VPC | Read-only, credential expires |
+| The assistant's store | Accounts, sessions, conversations | This application | Read-write |
+
+The second one did not exist before the assistant did, none of it is the
+retailer's data, and none of it is in PCI scope, so it can live on Vercel's
+side. Different environment variable, different pool, different grant.
+
+Collapsing them into one database would have been less code and a worse
+answer: a boundary with a single connection string through it is not a
+boundary. Locally they may share a Postgres, with the assistant's tables in
+their own `assistant` schema and a warning in the logs saying so.
+
+Conversations are stored for signed-in customers only, tool calls included,
+because "which lookups produced that answer" is the audit trail a retailer
+will want six weeks later. Anonymous visitors can use everything except the
+order tools and nothing they say is written down, since there is no account
+to attach it to and inventing one to hold it would be worse.
+
+---
+
 ## The credential story
 
 No credential lives on the Vercel side.
@@ -200,16 +260,17 @@ Not by asking the model nicely. In four layers, each one narrower than the last:
 | The credential | `lib/credentials.ts` | The app holds no password. In production the credential is issued per workload, expires in minutes, and is read-only in the database grant |
 | The SQL | `lib/retail/queries.ts` | Every statement the app can run is a constant in one file, all of them `SELECT`. Values travel as parameters. There is no path from model output to a statement |
 | The tools | `lib/retail/tools.ts` | The only things the model can do. Money comes back pre-formatted so the model never divides by 100; "no price on file" comes back as an error that says *do not estimate one* |
-| The instructions | `lib/agent.ts` | The weakest layer, and the only one a clever customer could argue with -- which is why the three below it do the real work |
+| The identity | `lib/auth/index.ts`, `app/api/chat/route.ts` | Whose data gets read is taken from the session, not from a tool argument. The model has no way to name another customer |
+| The instructions | `lib/agent.ts` | The weakest layer, and the only one a clever customer could argue with -- which is why the four below it do the real work |
 
 The fourth layer is the one everybody writes and the one nobody should rely on. That
 ordering is the point.
 
 ### The awkward cases are the tested ones
 
-`npm test` runs the schema and the real tool objects against Postgres compiled to WASM
-(PGlite) -- in-process, no Docker, no fixture database, so it runs in CI and on a laptop
-with nothing installed.
+`npm test` runs 30 tests: the schema and the real tool objects against Postgres compiled
+to WASM (PGlite), in-process, no Docker, no fixture database, so it runs in CI and on a
+laptop with nothing installed.
 
 What it pins down:
 
@@ -227,6 +288,10 @@ What it pins down:
   confirm an order number exists by watching which error comes back
 - The price a customer was charged really does differ from today's price -- otherwise the
   hardest demo question quietly stops demonstrating anything
+- One signed-in customer cannot read another's order, using a real order number that
+  does exist; the refusal is identical to the one for an order that does not; and
+  `getOrder`'s input schema has exactly one field, so an `email` parameter cannot
+  reappear without a test failing
 
 What it does **not** test: whether the model follows its instructions. That needs a model
 and costs money per run. The tools are the part that can be held still, so they are the
@@ -244,52 +309,81 @@ The model is reached through the AI Gateway, so the one credential you need is a
 link:
 
 ```bash
-cp .env.example .env.local
-```
-
-```bash
 npx vercel link && vercel env pull
 ```
 
-For the database, either run the throwaway one -- Postgres compiled to WASM, served over
-the real wire protocol, schema and seed applied on start, nothing installed:
+Then, in one terminal, a throwaway Postgres. This is PGlite, which is Postgres compiled
+to WASM, served over the real wire protocol. Nothing is installed and nothing persists:
 
 ```bash
 npm run db:local
 ```
 
-...or point `RETAILER_DATABASE_URL` at a Postgres that is **not** hosted on Vercel and
-load it yourself:
+In another, point the app at it and set everything up. One command does the retailer's
+schema and demo data, the assistant's own schema, the auth tables and two demo
+customers:
+
+```bash
+cp .env.example .env.local
+```
 
 ```bash
 npm run db:setup
 ```
 
-Then:
-
 ```bash
 npm run dev
 ```
 
-The deployed demo needs a hosted Postgres rather than `db:local`, because a function
-that keeps its database in memory loses it on every cold start.
+Sign in as **`dana.reyes@example.com`** with **`demo-password-2026`** to reach the order
+tools. Products, stock and prices work without signing in. The second demo account is
+`sam.okafor@example.com` with the same password, which is the one to use when showing
+that one customer cannot read the other's orders.
 
-No provider SDK is imported and no provider API key exists in this project: the model is
+Those credentials are in this README on purpose. The exercise allows test credentials for
+a public demo, and a demo credential should be findable and obviously not protecting
+anything, rather than hidden and looking like a mistake.
+
+For anything beyond local work, point `RETAILER_DATABASE_URL` at a Postgres that is
+**not** hosted on Vercel and run `npm run db:setup` against that instead. The deployed
+demo needs this: `db:local` keeps its data in memory, so a function would lose it on
+every cold start.
+
+No provider SDK is imported and no provider API key exists in this project. The model is
 a bare `provider/model` string resolved by the Gateway, which on Vercel authenticates
 with the deployment's own OIDC token. Same pattern as the database credential, which is
 the point.
 
 | Command | |
 |---|---|
-| `npm run db:local` | Throwaway Postgres on 5432, schema and seed loaded. Development only |
-| `npm run db:setup` | Applies `lib/db/schema.sql` and `lib/db/seed.sql` to a real Postgres |
-| `npm test` | Schema and tool tests against PGlite. Needs no database and no model |
+| `npm run db:local` | Throwaway Postgres on 5432. Development only |
+| `npm run db:setup` | Retailer schema and seed, assistant schema, auth tables, demo users. Idempotent |
+| `npm test` | 30 tests against PGlite in-process. Needs no database and no model |
 | `npm run typecheck` | `tsc --noEmit` |
+| `npm run lint` | |
 | `npm run build` | Production build |
 
-### One wrinkle worth knowing
+### Wrinkles worth knowing
 
-Relative imports carry an explicit `.ts` extension. Next resolves extensionless imports
-like a bundler; Node's ESM loader does not guess, and the tests run under Node's native
-type stripping rather than a test framework. Explicit extensions are the one spelling
-both accept, which keeps the tests running the same files the app runs.
+**Relative imports carry an explicit `.ts` extension.** Next resolves extensionless
+imports like a bundler; Node's ESM loader does not guess, and the tests run under Node's
+native type stripping rather than a test framework. Explicit extensions are the one
+spelling both accept, which keeps the tests running the same files the app runs.
+
+**Three things only `next build` finds.** Worth knowing because each one looks like
+working code. `export const runtime` is rejected outright with Cache Components enabled.
+Anything that builds a connection pool at module scope runs during build, where there is
+no database and should not be one, so the auth instance is created on first use and the
+route handler resolves it per request. And `useState(() => crypto.randomUUID())` fails
+prerendering, because the HTML it produces would not match hydration.
+
+**Argument evaluation order decided whether the build worked.** In
+
+```ts
+await getAuth().api.getSession({ headers: await headers() })
+```
+
+`getAuth()` is evaluated first, to find `.api.getSession`, and only then the argument. So
+the pool was being built before `headers()` was ever called, Next never saw a dynamic
+API, and it tried to prerender a route that talks to a database. Reading the headers into
+a variable first is the whole fix.

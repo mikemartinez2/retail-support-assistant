@@ -29,6 +29,7 @@ import {
   findProducts,
   getOrder,
   getPrice,
+  listOrdersForEmail,
   listStores,
   money,
   type Rows,
@@ -38,9 +39,18 @@ export interface ToolContext {
   rows: Rows;
   /** The date prices are read as of, YYYY-MM-DD. Supplied, never assumed. */
   asOf: string;
+  /**
+   * The signed-in customer's email, from the session, or null when nobody is
+   * signed in.
+   *
+   * This is the one piece of context the model cannot influence. It is read
+   * from the session cookie on the server and closed over by the order
+   * tools, so "whose orders" is settled before the model is asked anything.
+   */
+  customerEmail: string | null;
 }
 
-export function retailTools({ rows, asOf }: ToolContext) {
+export function retailTools({ rows, asOf, customerEmail }: ToolContext) {
   return {
     /* ---- stores ------------------------------------------------------- */
 
@@ -197,35 +207,55 @@ export function retailTools({ rows, asOf }: ToolContext) {
 
     /* ---- orders ------------------------------------------------------- */
 
+    /**
+     * Note what is NOT a parameter here: whose order it is.
+     *
+     * This tool used to take an email address, and the model chose what to
+     * put in it. That made the email a password, and a guessable one -- a
+     * customer who knew an order number could ask for somebody else's
+     * order, and so could a prompt injection. The model was the thing
+     * deciding whose data to read.
+     *
+     * Now the email is closed over from the session. The model can ask for
+     * any order number it likes; it is always looked up against the signed-in
+     * customer, because there is no argument through which to say otherwise.
+     * The control is the function signature, not the instructions.
+     */
     getOrder: tool({
       description:
-        "Look up one order and its line items. Requires BOTH the order " +
-        "number and the email address on the order; they must match the " +
-        "same order or nothing is returned. Ask the customer for both -- " +
-        "never guess an email, and never look up an order on the strength " +
-        "of the order number alone. " +
+        "Look up one of the SIGNED-IN customer's orders by its order " +
+        "number, with its line items. You do not need to ask who they are " +
+        "and you cannot look up anyone else's order: the customer is taken " +
+        "from their session. Do not ask for an email address. " +
         "`unitCentsChargedDisplay` is what that line was charged when the " +
         "order was placed, which is often NOT today's price. When a " +
         "customer asks why they paid more than the site says now, the " +
         "answer is this field next to getPrice, and both are needed.",
       inputSchema: z.object({
         orderId: z.string().describe("Order number, e.g. SO-558201."),
-        email: z
-          .string()
-          .describe("The email address on the order, as the customer gives it."),
       }),
-      execute: async ({ orderId, email }) => {
-        const order = await getOrder(rows, { orderId, email });
-        if (!order) {
-          // Deliberately the same answer for "no such order" and "wrong
-          // email". Telling an anonymous caller which of the two it was
-          // confirms that an order number exists.
+      execute: async ({ orderId }) => {
+        if (!customerEmail) {
           return {
             found: false,
             note:
-              "No order matches that order number and email together. Ask " +
-              "the customer to confirm both. Do not say whether the order " +
-              "number itself exists.",
+              "Nobody is signed in, so there is no customer whose orders " +
+              "can be read. Ask the customer to sign in. Do not ask for an " +
+              "order number or an email address instead.",
+          };
+        }
+
+        const order = await getOrder(rows, { orderId, email: customerEmail });
+        if (!order) {
+          // Deliberately the same answer for "no such order" and "somebody
+          // else's order". Distinguishing them would confirm that an order
+          // number exists, which is exactly what someone guessing wants.
+          return {
+            found: false,
+            note:
+              "No order with that number belongs to the signed-in customer. " +
+              "Ask them to check the number. Do not say whether the order " +
+              "number exists for someone else.",
           };
         }
         return {
@@ -237,6 +267,41 @@ export function retailTools({ rows, asOf }: ToolContext) {
               unitCentsChargedDisplay: money(i.unitCentsCharged),
             })),
           },
+        };
+      },
+    }),
+
+    /**
+     * The tool that makes being signed in worth something to the customer
+     * rather than only to the security model: they can ask "where is my
+     * order" without having found the number first.
+     */
+    listMyOrders: tool({
+      description:
+        "List the signed-in customer's orders, newest first, with status " +
+        "and expected delivery. Takes no arguments because it always means " +
+        "the customer who is signed in. Use this when they ask about " +
+        "\"my order\" or \"my orders\" without giving a number, then use " +
+        "getOrder for the detail of one of them.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!customerEmail) {
+          return {
+            signedIn: false,
+            note:
+              "Nobody is signed in. Ask the customer to sign in to see their " +
+              "orders. Everything about products, stock and prices still " +
+              "works without signing in.",
+          };
+        }
+        const orders = await listOrdersForEmail(rows, customerEmail);
+        return {
+          signedIn: true,
+          orders,
+          note:
+            orders.length === 0
+              ? "This customer has no orders. Say so plainly."
+              : undefined,
         };
       },
     }),

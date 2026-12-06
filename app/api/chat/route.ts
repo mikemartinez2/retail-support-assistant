@@ -18,6 +18,8 @@ import { convertToModelMessages, type UIMessage } from "ai";
 import { supportAgent, today } from "@/lib/agent.ts";
 import { queryRows } from "@/lib/db/client.ts";
 import { credentialStrategy } from "@/lib/credentials.ts";
+import { getAuth } from "@/lib/auth/index.ts";
+import { conversationIdFor, saveTurn } from "@/lib/conversations.ts";
 
 /**
  * Long enough for a few tool calls and a streamed answer, short enough that
@@ -27,8 +29,14 @@ export const maxDuration = 60;
 
 export async function POST(req: Request) {
   let messages: UIMessage[];
+  let requestedConversationId: string | undefined;
   try {
-    ({ messages } = (await req.json()) as { messages: UIMessage[] });
+    const body = (await req.json()) as {
+      messages: UIMessage[];
+      conversationId?: string;
+    };
+    messages = body.messages;
+    requestedConversationId = body.conversationId;
   } catch {
     return Response.json({ error: "Expected a JSON body." }, { status: 400 });
   }
@@ -52,14 +60,50 @@ export async function POST(req: Request) {
     );
   }
 
+  // Who is asking, decided here and not by the model.
+  //
+  // The session is read from the request's own cookies on the server. By the
+  // time the agent exists, the identity it will use for order lookups is
+  // already fixed and is not reachable from anything the conversation
+  // contains. A prompt injection can change what the model says; it cannot
+  // change this line.
+  const session = await getAuth().api.getSession({ headers: req.headers });
+  const customerEmail = session?.user.email ?? null;
+
+  // Conversations are stored per signed-in customer. Anonymous visitors can
+  // use the assistant for product, stock and price questions; what they say
+  // is not written down, because there is no account to attach it to and
+  // inventing one to hold it would be worse.
+  const conversationId = session
+    ? await conversationIdFor(session.user.id, requestedConversationId)
+    : null;
+
   const asOf = today();
-  const agent = supportAgent({ rows: queryRows, asOf });
+  const agent = supportAgent({ rows: queryRows, asOf, customerEmail });
 
   const result = await agent.stream({
     messages: await convertToModelMessages(messages),
   });
 
   return result.toUIMessageStreamResponse({
+    // The client needs to know which conversation this became, so a new one
+    // can be resumed on the next request.
+    headers: conversationId ? { "x-conversation-id": conversationId } : undefined,
+
+    onFinish: async ({ messages: finished, isAborted }) => {
+      // Nothing is stored for anonymous visitors, and nothing is stored for
+      // a turn that was cut off: a conversation that ends mid-sentence reads
+      // as a broken product when the customer comes back to it.
+      if (!session || !conversationId || isAborted) return;
+      try {
+        await saveTurn(session.user.id, conversationId, finished);
+      } catch (err) {
+        // A failed write loses history. It must not lose the answer the
+        // customer is already reading.
+        console.error("[chat] could not save conversation", err);
+      }
+    },
+
     // Tool inputs and outputs go to the browser so the UI can show which
     // lookups produced the answer. Safe here because every tool in this
     // application reads public catalog data or data the customer already

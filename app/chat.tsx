@@ -14,26 +14,109 @@
  * tool call -- because that is the part that is specific to this demo.
  */
 import { useChat } from "@ai-sdk/react";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useSession } from "@/lib/auth/client.ts";
+import { AuthPanel } from "./auth-panel.tsx";
 
 /** Questions that exercise the cases the seed data was built around. */
 const EXAMPLES = [
   "Do you have the Ridgeline trail runners in a 10 wide? I'm near Austin.",
   "How much is the Stormline rain shell in Denver?",
   "What does the rain shell cost? I'm in Austin.",
-  "Order SO-558201, dana.reyes@example.com -- why was I charged more than it says now?",
+  "Where is my order?",
+  "Why was I charged more for the rain shell than it says now?",
   "Is the Summit 45L pack in stock in Seattle?",
 ];
 
 export function Chat({ strategy }: { strategy: string }) {
-  const { messages, sendMessage, status, error } = useChat();
+  const { data: session } = useSession();
   const [input, setInput] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
+
+  /**
+   * The client names new conversations, and does it in the event handler.
+   *
+   * Two earlier spellings were worse. `useState(() => crypto.randomUUID())`
+   * breaks `next build`: prerendering calls the initialiser and Next rejects
+   * an unstable value in a Client Component, because the HTML it produced
+   * would not match hydration. Holding it in a ref read by the transport's
+   * `body` callback builds fine but trips the refs lint rule, which cannot
+   * see that the callback runs at request time rather than during render.
+   *
+   * Minting it inside `ask` avoids both. Nothing random happens while
+   * rendering, nothing is read from a ref, and the value is passed with the
+   * request that needs it. `activeId` is ordinary state, used only to
+   * highlight the current conversation.
+   *
+   * The server still decides whether to honour the id: one belonging to
+   * another customer is replaced server-side, so naming one is not a way to
+   * reach it.
+   */
+  const [activeId, setActiveId] = useState<string | null>(null);
+
+  /* ---- past conversations ---------------------------------------------- */
+
+  const [history, setHistory] = useState<
+    { id: string; title: string | null; updatedAt: string }[]
+  >([]);
+
+  /**
+   * No signed-in check here on purpose. The endpoint answers an anonymous
+   * request with an empty list, so one code path covers signing in and
+   * signing out, and nothing sets state synchronously on the way.
+   */
+  const refreshHistory = useCallback(() => {
+    fetch("/api/conversations")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: { conversations: typeof history } | null) => {
+        if (body) setHistory(body.conversations);
+      })
+      .catch(() => {
+        // A failed history fetch leaves the strip as it was. The
+        // conversation is unaffected, so there is nothing worth telling the
+        // customer about it.
+      });
+  }, []);
+
+  // Signing in or out changes whose conversations these are.
+  const signedInAs = session?.user.id ?? null;
+  useEffect(refreshHistory, [refreshHistory, signedInAs]);
+
+  /* ---- the conversation ------------------------------------------------- */
+
+  // refreshHistory is passed straight in rather than through a ref. useChat
+  // keeps the options from its first render, which would be a bug for a
+  // callback that closed over changing state -- but this one has no
+  // dependencies and is the same function for the life of the component. A
+  // new conversation becomes real when a turn finishes, which is when the
+  // list needs rereading.
+  const { messages, setMessages, sendMessage, status, error } = useChat({
+    onFinish: refreshHistory,
+  });
   const busy = status === "submitted" || status === "streaming";
+
+  async function resume(id: string) {
+    const res = await fetch(`/api/conversations/${id}`);
+    if (!res.ok) return;
+    const body = (await res.json()) as { messages: typeof messages };
+    setActiveId(id);
+    setMessages(body.messages);
+  }
+
+  function startNew() {
+    setActiveId(null);
+    setMessages([]);
+  }
 
   function ask(text: string) {
     if (!text.trim() || busy) return;
-    void sendMessage({ text });
+
+    // A conversation that has not been named yet gets its name here, and the
+    // same value goes out with this request and into the highlight state.
+    const id = activeId ?? globalThis.crypto.randomUUID();
+    if (id !== activeId) setActiveId(id);
+
+    void sendMessage({ text }, { body: { conversationId: id } });
     setInput("");
     inputRef.current?.focus();
   }
@@ -41,9 +124,12 @@ export function Chat({ strategy }: { strategy: string }) {
   return (
     <div className="mx-auto flex min-h-screen w-full max-w-3xl flex-col gap-6 px-5 py-10">
       <header className="flex flex-col gap-3 border-b border-zinc-200 pb-6 dark:border-zinc-800">
-        <h1 className="text-xl font-semibold tracking-tight">
-          Retail support assistant
-        </h1>
+        <div className="flex items-start justify-between gap-4">
+          <h1 className="text-xl font-semibold tracking-tight">
+            Retail support assistant
+          </h1>
+          <AuthPanel />
+        </div>
         <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-400">
           Every price, stock count and order detail below is read from the
           retailer&rsquo;s own database at the moment it is asked for. The
@@ -52,6 +138,13 @@ export function Chat({ strategy }: { strategy: string }) {
           database cannot answer gets &ldquo;I can&rsquo;t confirm
           that&rdquo; rather than a plausible number.
         </p>
+        <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-400">
+          Products, stock and prices work without signing in. Order questions
+          need a session, because the assistant reads whose orders to look up
+          from that session and not from anything it is told in the
+          conversation. It has no way to ask about somebody else&rsquo;s
+          order.
+        </p>
         <p className="font-mono text-xs text-zinc-500 dark:text-zinc-500">
           database credential: {strategy}
           {strategy === "env"
@@ -59,6 +152,31 @@ export function Chat({ strategy }: { strategy: string }) {
             : " · short-lived, issued per instance"}
         </p>
       </header>
+
+      {session && history.length > 0 && (
+        <section className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="text-zinc-500">Earlier:</span>
+          {history.slice(0, 6).map((c) => (
+            <button
+              key={c.id}
+              onClick={() => void resume(c.id)}
+              className={`max-w-[18rem] truncate rounded border px-2 py-1 transition ${
+                c.id === activeId
+                  ? "border-zinc-400 bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800"
+                  : "border-zinc-200 hover:bg-zinc-50 dark:border-zinc-800 dark:hover:bg-zinc-900"
+              }`}
+            >
+              {c.title ?? "Untitled"}
+            </button>
+          ))}
+          <button
+            onClick={startNew}
+            className="rounded border border-dashed border-zinc-300 px-2 py-1 text-zinc-600 transition hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-900"
+          >
+            New
+          </button>
+        </section>
+      )}
 
       {messages.length === 0 && (
         <section className="flex flex-col gap-2">

@@ -348,6 +348,42 @@ export async function getOrder(
   };
 }
 
+/**
+ * Every order belonging to one customer, newest first.
+ *
+ * Takes an email because the caller above it takes it from an authenticated
+ * session. There is no variant of this function that returns orders for
+ * "whoever the model said", which is the whole point of the signature.
+ */
+export async function listOrdersForEmail(
+  rows: Rows,
+  email: string,
+): Promise<{ id: string; status: string; placedAt: string; shipEta: string | null; itemCount: number }[]> {
+  const r = await rows<{
+    id: string;
+    status: string;
+    placed_at: string | Date;
+    ship_eta: string | Date | null;
+    item_count: number;
+  }>(
+    `select o.id, o.status, o.placed_at, o.ship_eta,
+            count(oi.variant_sku)::int as item_count
+       from orders o
+       left join order_items oi on oi.order_id = o.id
+      where lower(o.email) = lower($1)
+      group by o.id, o.status, o.placed_at, o.ship_eta
+      order by o.placed_at desc`,
+    [email],
+  );
+  return r.map((x) => ({
+    id: x.id,
+    status: x.status,
+    placedAt: new Date(x.placed_at).toISOString(),
+    shipEta: x.ship_eta === null ? null : isoDate(x.ship_eta),
+    itemCount: x.item_count,
+  }));
+}
+
 /* ---- helpers ----------------------------------------------------------- */
 
 /**

@@ -31,6 +31,14 @@ for (const file of ["schema.sql", "seed.sql"]) {
   console.log(`applied ${file}`);
 }
 
+// The assistant's own schema has to exist before `npm run db:setup` migrates
+// the auth tables into it. Only the schema: the tables are created by Better
+// Auth's own migration planner, so they match the installed version rather
+// than a copy that drifts. See lib/auth/store.ts for why these live apart
+// from the retailer's tables even when they share a database locally.
+await db.exec(`create schema if not exists assistant`);
+console.log('created schema "assistant"');
+
 const [counts] = (
   await db.query<Record<string, number>>(`
     select (select count(*)::int from products)  as products,

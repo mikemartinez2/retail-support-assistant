@@ -39,7 +39,16 @@ const rows: Rows = async <T,>(sql: string, params: unknown[] = []) =>
  * failing on 27 December is a test suite nobody trusts.
  */
 const ASOF = "2026-12-10";
-const tools = retailTools({ rows, asOf: ASOF });
+/**
+ * The signed-in customer for most of these tests. Matches an email in the
+ * seed, because the point of the order tools is that the identity comes from
+ * the session rather than from the conversation.
+ */
+const DANA = "dana.reyes@example.com";
+const tools = retailTools({ rows, asOf: ASOF, customerEmail: DANA });
+
+/** The same tools with nobody signed in. */
+const anon = retailTools({ rows, asOf: ASOF, customerEmail: null });
 
 /** The tools never read the execution options, so a stub is honest here. */
 const opts = {} as never;
@@ -188,7 +197,7 @@ await check("the same shell is a different price in the mountain region", async 
 await check("the price before the promotion started is the old price", async () => {
   // Same tool, same data, a different date. This is what effective-dating
   // buys, and the reason "what does it cost" cannot be answered from memory.
-  const earlier = retailTools({ rows, asOf: "2026-11-15" });
+  const earlier = retailTools({ rows, asOf: "2026-11-15", customerEmail: DANA });
   const out = (await (earlier.getPrice.execute as never as (
     i: unknown,
     o: unknown,
@@ -219,7 +228,7 @@ await check("two prices in force at once is reported as a data problem", async (
   const dirtyRows: Rows = async <T,>(sql: string, params: unknown[] = []) =>
     (await dirty.query<T>(sql, params)).rows;
 
-  const out = (await (retailTools({ rows: dirtyRows, asOf: ASOF }).getPrice
+  const out = (await (retailTools({ rows: dirtyRows, asOf: ASOF, customerEmail: DANA }).getPrice
     .execute as never as (i: unknown, o: unknown) => Promise<{ error?: string }>)(
     { sku: "JK-7781", region: "south" },
     opts,
@@ -228,36 +237,64 @@ await check("two prices in force at once is reported as a data problem", async (
   await dirty.close();
 });
 
-/* ---- orders: the authorization check lives in the query ---------------- */
+/* ---- orders: identity comes from the session, not from the model ------- */
 
-await check("an order needs the matching email, not just the number", async () => {
-  const out = (await call("getOrder", {
-    orderId: "SO-558201",
-    email: "someone.else@example.com",
-  })) as { found: boolean; order?: unknown };
+// The headline security property. Dana's session, somebody else's order
+// number, which is a real and valid order in the database. There is no
+// argument on this tool through which to ask for it, so it cannot be had.
+await check("a customer cannot read another customer's order", async () => {
+  // Sam's order, and it does exist.
+  const samsOrder = await rows<{ id: string }>(
+    `select id from orders where lower(email) = 'sam.okafor@example.com'`,
+  );
+  assert.equal(samsOrder.length, 1, "the seed should give Sam exactly one order");
+
+  const out = (await call("getOrder", { orderId: samsOrder[0]!.id })) as {
+    found: boolean;
+    order?: unknown;
+  };
   assert.equal(out.found, false);
   assert.equal(out.order, undefined);
 });
 
-await check("a wrong email and a missing order are indistinguishable", async () => {
-  // Different answers would let an anonymous caller confirm that an order
-  // number exists by watching which refusal came back.
-  const wrongEmail = (await call("getOrder", {
-    orderId: "SO-558201",
-    email: "someone.else@example.com",
+await check("another customer's order is indistinguishable from no order", async () => {
+  // Different answers would let someone confirm an order number exists by
+  // watching which refusal came back.
+  const samsOrder = await rows<{ id: string }>(
+    `select id from orders where lower(email) = 'sam.okafor@example.com'`,
+  );
+  const someoneElses = (await call("getOrder", {
+    orderId: samsOrder[0]!.id,
   })) as { note?: string };
-  const noSuchOrder = (await call("getOrder", {
-    orderId: "SO-000000",
-    email: "dana.reyes@example.com",
-  })) as { note?: string };
-  assert.equal(wrongEmail.note, noSuchOrder.note);
+  const noSuchOrder = (await call("getOrder", { orderId: "SO-000000" })) as {
+    note?: string;
+  };
+  assert.equal(someoneElses.note, noSuchOrder.note);
+});
+
+await check("signed out, the order tools refuse rather than ask for an email", async () => {
+  const out = (await (anon.getOrder.execute as never as (
+    i: unknown,
+    o: unknown,
+  ) => Promise<{ found: boolean; note?: string }>)({ orderId: "SO-558201" }, opts));
+  assert.equal(out.found, false);
+  // The old failure mode was asking the customer for an email address and
+  // treating the answer as proof. The note must not send the model back there.
+  assert.match(String(out.note), /sign in/i);
+  assert.doesNotMatch(String(out.note), /ask for an email|provide.*email/i);
+});
+
+await check("getOrder takes an order number and nothing else", async () => {
+  // A schema check, because this is the control. If an `email` field ever
+  // reappears on this tool, the model can choose whose order to read again.
+  const shape = tools.getOrder.inputSchema as unknown as {
+    shape?: Record<string, unknown>;
+  };
+  assert.deepEqual(Object.keys(shape.shape ?? {}), ["orderId"]);
 });
 
 await check("the order reports what was charged, not today's price", async () => {
-  const out = (await call("getOrder", {
-    orderId: "SO-558201",
-    email: "dana.reyes@example.com",
-  })) as {
+  const out = (await call("getOrder", { orderId: "SO-558201" })) as {
     found: boolean;
     order: {
       status: string;
@@ -279,16 +316,56 @@ await check("the charged price and today's price really do differ", async () => 
   // says now" -- and it only works if the two tools disagree. If a seed edit
   // ever makes them agree, the question becomes a boring one and this test is
   // the only thing that would say so.
-  const order = (await call("getOrder", {
-    orderId: "SO-558201",
-    email: "dana.reyes@example.com",
-  })) as { order: { items: { variantSku: string; unitCentsCharged: number }[] } };
-  const today = (await call("getPrice", { sku: "JK-7781", region: "south" })) as {
-    priceCents: number;
+  const order = (await call("getOrder", { orderId: "SO-558201" })) as {
+    order: { items: { variantSku: string; unitCentsCharged: number }[] };
   };
+  const todaysPrice = (await call("getPrice", {
+    sku: "JK-7781",
+    region: "south",
+  })) as { priceCents: number };
   const charged = order.order.items.find((i) => i.variantSku === "JK-7781-MD-R")!;
-  assert.notEqual(charged.unitCentsCharged, today.priceCents);
-  assert.ok(charged.unitCentsCharged > today.priceCents);
+  assert.notEqual(charged.unitCentsCharged, todaysPrice.priceCents);
+  assert.ok(charged.unitCentsCharged > todaysPrice.priceCents);
+});
+
+/* ---- listMyOrders ------------------------------------------------------ */
+
+await check("listMyOrders returns only the signed-in customer's orders", async () => {
+  const out = (await call("listMyOrders", {})) as {
+    signedIn: boolean;
+    orders: { id: string; status: string }[];
+  };
+  assert.equal(out.signedIn, true);
+  // Dana has two in the seed; Sam's must not appear.
+  assert.equal(out.orders.length, 2);
+  const ids = out.orders.map((o) => o.id).sort();
+  assert.deepEqual(ids, ["SO-558201", "SO-558477"]);
+});
+
+await check("listMyOrders is newest first", async () => {
+  const out = (await call("listMyOrders", {})) as {
+    orders: { placedAt: string }[];
+  };
+  const dates = out.orders.map((o) => o.placedAt);
+  assert.deepEqual(dates, [...dates].sort().reverse());
+});
+
+await check("listMyOrders takes no arguments at all", async () => {
+  // Same reasoning as getOrder's schema test: a parameter here would be a
+  // way to ask about someone else.
+  const shape = tools.listMyOrders.inputSchema as unknown as {
+    shape?: Record<string, unknown>;
+  };
+  assert.deepEqual(Object.keys(shape.shape ?? {}), []);
+});
+
+await check("signed out, listMyOrders says so and does not leak a list", async () => {
+  const out = (await (anon.listMyOrders.execute as never as (
+    i: unknown,
+    o: unknown,
+  ) => Promise<{ signedIn: boolean; orders?: unknown }>)({}, opts));
+  assert.equal(out.signedIn, false);
+  assert.equal(out.orders, undefined);
 });
 
 await db.close();
