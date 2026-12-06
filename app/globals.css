@@ -127,3 +127,83 @@ body {
 .dot-1 { animation: pulse-dot 1.4s infinite 0s; }
 .dot-2 { animation: pulse-dot 1.4s infinite 0.2s; }
 .dot-3 { animation: pulse-dot 1.4s infinite 0.4s; }
+
+/*
+ * Typography for a rendered answer.
+ *
+ * Streamdown emits plain semantic HTML, so the spacing lives here rather
+ * than in a plugin. Deliberately restrained: a support answer is a short
+ * piece of prose with the occasional list, and headings larger than the
+ * page's own would be a renderer showing off.
+ */
+.prose-answer > :first-child {
+  margin-top: 0;
+}
+.prose-answer > :last-child {
+  margin-bottom: 0;
+}
+.prose-answer p,
+.prose-answer ul,
+.prose-answer ol {
+  margin: 0.75em 0;
+}
+.prose-answer ul,
+.prose-answer ol {
+  padding-left: 1.25em;
+}
+.prose-answer ul {
+  list-style: disc;
+}
+.prose-answer ol {
+  list-style: decimal;
+}
+.prose-answer li {
+  margin: 0.25em 0;
+}
+.prose-answer strong {
+  font-weight: 600;
+  color: var(--text);
+}
+.prose-answer code {
+  font-family: var(--font-geist-mono), ui-monospace, monospace;
+  font-size: 0.9em;
+  background: var(--surface-sunken);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+}
+.prose-answer pre {
+  overflow-x: auto;
+  background: var(--surface-sunken);
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-card);
+  padding: 0.75rem;
+}
+.prose-answer pre code {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+.prose-answer a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.prose-answer h1,
+.prose-answer h2,
+.prose-answer h3 {
+  font-size: 1em;
+  font-weight: 600;
+  margin: 1em 0 0.5em;
+}
+.prose-answer table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+.prose-answer th,
+.prose-answer td {
+  border: 1px solid var(--edge);
+  padding: 0.35em 0.6em;
+  text-align: left;
+}

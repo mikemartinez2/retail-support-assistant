@@ -111,6 +111,36 @@ await check("findProducts turns the customer's words into variant SKUs", async (
   );
 });
 
+// The question printed on the empty state. It found nothing for a while,
+// because the catalog says "Ridgeline Trail Runner" and a person says
+// "runners", and the assistant then truthfully reported that the retailer
+// does not carry it. A grounded answer drawn from a tool that was too
+// literal is still a wrong answer, and nothing in the prompt would have
+// caught it.
+await check("the way a person actually phrases it finds the product", async () => {
+  for (const query of [
+    "Ridgeline trail runners",
+    "trail running shoes",
+    "rain shell",
+    "Stormline",
+    "packs",
+  ]) {
+    const { products } = (await call("findProducts", { query })) as {
+      products: { sku: string }[];
+    };
+    assert.ok(products.length > 0, `no match for "${query}"`);
+  }
+});
+
+// Every word has to match, so a two-word query is not a synonym for either
+// word on its own.
+await check("all of the words have to match, not any of them", async () => {
+  const { products } = (await call("findProducts", {
+    query: "Stormline trail runner",
+  })) as { products: unknown[] };
+  assert.equal(products.length, 0);
+});
+
 await check("findProducts says nothing matched rather than inventing a product", async () => {
   const out = (await call("findProducts", { query: "kayak" })) as {
     products: unknown[];

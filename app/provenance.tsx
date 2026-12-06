@@ -47,12 +47,21 @@ export function Provenance({
       >
         <SourceIcon />
         <span className="text-xs font-medium text-text-muted">
+          {/*
+            A refused lookup is still a lookup, so it counts toward the
+            total. Reporting "0 lookups, 1 failed" read as a contradiction
+            the first time a question crossed the identity boundary, which
+            is the one moment this panel most needs to be clear about.
+          */}
           {running > 0
             ? "Reading the retailer's data"
-            : `From ${settled.length} ${
-                settled.length === 1 ? "lookup" : "lookups"
+            : `From ${calls.length} ${
+                calls.length === 1 ? "lookup" : "lookups"
               } in the retailer's data`}
-          {failed.length > 0 && `, ${failed.length} failed`}
+          {failed.length > 0 &&
+            (failed.length === calls.length
+              ? ", which returned nothing"
+              : `, ${failed.length} of which returned nothing`)}
         </span>
         <Chevron open={open} />
       </button>

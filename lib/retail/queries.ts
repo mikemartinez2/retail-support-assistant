@@ -108,22 +108,55 @@ export async function listStores(rows: Rows): Promise<StoreRow[]> {
 /**
  * Free-text catalog search, with each product's variants attached.
  *
- * Deliberately simple: case-insensitive substring match across the fields a
- * customer would actually say. In the real deployment this is the retailer's
- * existing search service -- the point of the demo is that the assistant
- * calls the system of record, not which engine answers.
+ * Every word has to match, somewhere in the product's searchable text. The
+ * obvious spelling is one `ilike '%the whole phrase%'`, and it was what this
+ * did until a customer question broke it: the catalog holds "Ridgeline Trail
+ * Runner" and a person asks for "Ridgeline trail runners", so the phrase
+ * match found nothing and the assistant correctly reported that the retailer
+ * does not carry it. Correct, grounded, and wrong, which is the worst kind of
+ * answer this design can produce. A tool that is too literal makes the model
+ * look like it is hallucinating an absence.
+ *
+ * So the query is split into words and each one is matched independently,
+ * with a trailing "s" trimmed off so a plural finds a singular. Crude
+ * stemming, and enough for a catalog this size. In the real deployment this
+ * call is the retailer's existing search service, which has spent years on
+ * this problem -- the point of the demo is that the assistant asks the system
+ * of record rather than which engine answers. The lesson that survives the
+ * swap is that a grounded assistant is only as honest as its worst tool.
  */
+function searchTerms(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 1)
+    // "runners" finds "Runner". Not a stemmer, and not pretending to be one.
+    .map((w) => (w.length > 3 && w.endsWith("s") ? w.slice(0, -1) : w))
+    // Bounded so a long question cannot build an unbounded statement.
+    .slice(0, 12);
+}
+
 export async function findProducts(
   rows: Rows,
   query: string,
 ): Promise<ProductMatch[]> {
+  const terms = searchTerms(query);
+  if (terms.length === 0) return [];
+
+  // One clause per word, ANDed: "rain shell" must match both, so it does not
+  // also return every product whose description mentions rain. The text is
+  // concatenated once rather than repeating five ilike tests per word.
+  const haystack =
+    "lower(name || ' ' || brand || ' ' || category || ' ' || " +
+    "description || ' ' || sku)";
+  const where = terms.map((_, i) => `${haystack} like $${i + 1}`).join(" and ");
+
   const products = await rows<Omit<ProductMatch, "variants">>(
     `select sku, name, brand, category, description
        from products
-      where name ilike $1 or brand ilike $1 or category ilike $1
-         or description ilike $1 or sku ilike $1
+      where ${where}
       order by name`,
-    [`%${query}%`],
+    terms.map((t) => `%${t}%`),
   );
   if (products.length === 0) return [];
 

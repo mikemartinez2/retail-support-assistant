@@ -13,6 +13,7 @@
  * have to be able to explain line by line.
  */
 import { useChat } from "@ai-sdk/react";
+import { Streamdown } from "streamdown";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSession } from "@/lib/auth/client.ts";
 import { describeToolCall } from "@/lib/tool-labels.ts";
@@ -435,8 +436,17 @@ function Message({ role, parts }: { role: string; parts: readonly unknown[] }) {
     <li className="flex flex-col gap-3">
       {calls.length > 0 && <Provenance calls={calls} />}
       {text && (
-        <div className="whitespace-pre-wrap text-[15px] leading-7 text-text">
-          {text}
+        /*
+          Streamdown rather than printing the raw string. The model answers
+          in markdown, and a half-finished answer mid-stream contains
+          unterminated markdown -- an open list, a bold that has not closed
+          yet. Printing it plain showed customers literal asterisks, and a
+          plain markdown renderer flickers as the syntax completes.
+          Streamdown is Vercel's own renderer for exactly this, so the answer
+          reads as prose from the first token.
+        */
+        <div className="prose-answer text-[15px] leading-7 text-text">
+          <Streamdown>{text}</Streamdown>
         </div>
       )}
     </li>

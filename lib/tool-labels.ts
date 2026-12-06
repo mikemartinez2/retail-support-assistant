@@ -97,8 +97,8 @@ export function describeToolCall(
     case "getOrder": {
       const orderId = str(input, "orderId");
       return {
-        running: "Opening your order",
-        done: "Opened your order",
+        running: "Looking up order",
+        done: "Looked up order",
         detail: orderId,
       };
     }

@@ -97,7 +97,7 @@ check("malformed input does not throw", () => {
 check("the summary joins the label and the detail", () => {
   assert.equal(
     summariseToolCall("getOrder", { orderId: "SO-558201" }),
-    "Opened your order: SO-558201",
+    "Looked up order: SO-558201",
   );
   assert.equal(summariseToolCall("listStores", {}), "Looked up stores and their pricing regions");
 });

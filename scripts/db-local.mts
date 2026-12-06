@@ -50,7 +50,19 @@ const [counts] = (
 ).rows;
 console.log("rows:", counts);
 
-const server = new PGLiteSocketServer({ db, port: PORT, host: "127.0.0.1" });
+// maxConnections defaults to 1, and one is not enough. The application
+// opens two pools against this server: the retailer's data and, locally,
+// the assistant's own tables in an "assistant" schema of the same database.
+// With the default the second pool is refused and every order question dies
+// with ECONNRESET, which reads as the identity check working when it is
+// really the database refusing to answer. Queries are queued inside PGlite
+// regardless, so raising this costs nothing but lets both pools connect.
+const server = new PGLiteSocketServer({
+  db,
+  port: PORT,
+  host: "127.0.0.1",
+  maxConnections: 10,
+});
 await server.start();
 
 console.log(

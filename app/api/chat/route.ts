@@ -90,6 +90,13 @@ export async function POST(req: Request) {
     // can be resumed on the next request.
     headers: conversationId ? { "x-conversation-id": conversationId } : undefined,
 
+    // Without this, `onFinish` is handed only the messages this turn
+    // generated, so what the customer actually asked is never written down.
+    // The conversation list showed every row as "Untitled" and a resumed
+    // conversation was a column of answers with no questions above them.
+    // Passing the messages in means the callback sees the whole thread.
+    originalMessages: messages,
+
     onFinish: async ({ messages: finished, isAborted }) => {
       // Nothing is stored for anonymous visitors, and nothing is stored for
       // a turn that was cut off: a conversation that ends mid-sentence reads
