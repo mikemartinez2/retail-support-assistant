@@ -299,6 +299,29 @@ part under test -- and the gap is worth asking about.
 
 ---
 
+## The interface
+
+The claim this assistant makes is that every figure in an answer was read from the
+retailer's database at the moment it was asked for. An interface that only prints the
+answer asks you to take that on faith, so the lookups are shown with it.
+
+Each answer carries its sources above the prose, in three levels. The first is a readable
+line per lookup, `Checked stock for the trail runner in Austin`, which is what a support
+lead reads. Expanding one shows the arguments and the shape of what came back. Behind a
+second control is the raw payload, which is what an engineer reads when they do not
+believe the first two. Nothing is hidden, and nothing is in your way.
+
+While an answer is being produced the status line names the lookup that is running rather
+than spinning. The header shows which credential path the deployment is using, and it says
+`credential: env` on the demo, because a badge that always reads green is worth nothing.
+
+The rest is ordinary care: one accent colour, system fonts, a dark theme that is a real
+theme rather than inverted greys, focus rings that survive keyboard navigation, reduced
+motion honoured, and the conversation list folded away on a narrow screen until there is
+something in it. No component library. Every element here is Tailwind on plain HTML,
+which is more code than importing a kit and the right trade for work I have to be able to
+explain line by line.
+
 ## Running it
 
 ```bash
