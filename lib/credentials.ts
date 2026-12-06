@@ -36,7 +36,7 @@
  * deployment's own OIDC token. One pattern, both objections.
  */
 
-export type CredentialStrategy = "env" | "vault-oidc";
+export type CredentialStrategy = "env" | "vault-oidc" | "aws-rds-iam";
 
 export interface DatabaseCredential {
   /** Postgres connection string. Treat as secret; never log it. */
@@ -92,12 +92,68 @@ function fromVaultViaOidc(): never {
   );
 }
 
+/**
+ * The path Vercel itself documents, and the one worth knowing about before
+ * arguing for the one above.
+ *
+ * A function exchanges its OIDC token for AWS credentials through STS
+ * AssumeRoleWithWebIdentity, then signs an RDS IAM auth token and uses that
+ * as the database password. No stored password, available on all plans,
+ * using Vercel's own package:
+ *
+ *   import { awsCredentialsProvider } from "@vercel/oidc-aws-credentials-provider";
+ *   import { Signer } from "@aws-sdk/rds-signer";
+ *
+ *   const signer = new Signer({
+ *     credentials: awsCredentialsProvider({
+ *       roleArn: process.env.AWS_ROLE_ARN!,
+ *       audience: "sts.amazonaws.com",
+ *     }),
+ *     hostname: process.env.RDS_HOST!,
+ *     port: 5432,
+ *     username: "retail_readonly",
+ *     region: process.env.AWS_REGION_PINNED!,  // not stable by default
+ *   });
+ *
+ *   // getAuthToken is passed uncalled: the driver re-invokes it per
+ *   // connection, which is what keeps a short-lived token from going stale
+ *   // in a pool.
+ *   const pool = new Pool({ password: signer.getAuthToken, ... });
+ *
+ * WHY THIS DEMO DOES NOT USE IT, since it is the obvious question: the
+ * customer in this scenario already runs Vault as the credential standard
+ * for every workload, and RDS IAM auth would add a second credential model
+ * to audit next to it. It also only reaches RDS, while the same Vault path
+ * reaches their VPC-only order and loyalty APIs too. And the guarantee
+ * differs: IAM auth issues a token for a database user that somebody still
+ * creates and grants, whereas Vault's database engine creates the user per
+ * lease and drops it on expiry.
+ *
+ * For a customer with no Vault investment I would use this instead and skip
+ * the extra dependency. The trade-off is written up in the README.
+ */
+function fromAwsRdsIam(): never {
+  throw new Error(
+    "The aws-rds-iam strategy is documented for comparison and is not " +
+      "implemented in this demo. See lib/credentials.ts and the README's " +
+      "'Why Vault and not RDS IAM authentication'.",
+  );
+}
+
 export function credentialStrategy(): CredentialStrategy {
-  return process.env.CREDENTIAL_STRATEGY === "vault-oidc" ? "vault-oidc" : "env";
+  const configured = process.env.CREDENTIAL_STRATEGY;
+  return configured === "vault-oidc" || configured === "aws-rds-iam"
+    ? configured
+    : "env";
 }
 
 export async function getDatabaseCredential(): Promise<DatabaseCredential> {
-  return credentialStrategy() === "vault-oidc"
-    ? fromVaultViaOidc()
-    : fromEnvironment();
+  switch (credentialStrategy()) {
+    case "vault-oidc":
+      return fromVaultViaOidc();
+    case "aws-rds-iam":
+      return fromAwsRdsIam();
+    default:
+      return fromEnvironment();
+  }
 }
