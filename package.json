@@ -7,12 +7,12 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "db:setup": "node --experimental-strip-types scripts/db-setup.mts",
+    "db:setup": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/db-setup.mts",
     "typecheck": "tsc --noEmit",
     "test": "npm run test:schema && npm run test:tools && npm run test:labels",
     "test:tools": "node --experimental-strip-types lib/retail/tools.test.mts",
     "test:schema": "node --experimental-strip-types lib/db/schema.test.mts",
-    "db:local": "node --experimental-strip-types scripts/db-local.mts",
+    "db:local": "node --env-file-if-exists=.env.local --experimental-strip-types scripts/db-local.mts",
     "test:labels": "node --experimental-strip-types lib/tool-labels.test.mts"
   },
   "dependencies": {
