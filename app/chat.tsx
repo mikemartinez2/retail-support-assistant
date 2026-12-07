@@ -50,7 +50,7 @@ const EXAMPLES = [
 ];
 
 export function Chat({ strategy }: { strategy: string }) {
-  const { data: session } = useSession();
+  const { data: session, isPending: sessionLoading } = useSession();
   const [input, setInput] = useState("");
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -102,6 +102,7 @@ export function Chat({ strategy }: { strategy: string }) {
   const signedInAs = session?.user.id ?? null;
   useEffect(refreshHistory, [refreshHistory, signedInAs]);
 
+
   /* ---- the conversation ------------------------------------------------- */
 
   // refreshHistory is passed straight in rather than through a ref. useChat
@@ -112,6 +113,38 @@ export function Chat({ strategy }: { strategy: string }) {
     onFinish: refreshHistory,
   });
   const busy = status === "submitted" || status === "streaming";
+
+  /**
+   * Signing in or out starts a new conversation.
+   *
+   * Two reasons, and the second one is why this is not just tidiness. The
+   * visible one is that a customer who asks about an order, is told to sign
+   * in, signs in and asks again was getting the same refusal back: the
+   * earlier "nobody is signed in" turns were still in the thread and the
+   * model answered from them instead of calling the tool again. The server
+   * had the new session the whole time.
+   *
+   * The one that matters more: on a shared machine, signing out has to take
+   * the previous customer's conversation off the screen. A thread that
+   * survives a change of identity is a thread that belongs to two people.
+   *
+   * Guarded on the first settled value, because `useSession` reports pending
+   * before it reports nobody, and treating that first transition as a change
+   * would wipe a resumed conversation on every page load.
+   */
+  const lastIdentity = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (sessionLoading) return;
+    if (lastIdentity.current === undefined) {
+      lastIdentity.current = signedInAs;
+      return;
+    }
+    if (lastIdentity.current === signedInAs) return;
+    lastIdentity.current = signedInAs;
+    setMessages([]);
+    setActiveId(null);
+    setInput("");
+  }, [signedInAs, sessionLoading, setMessages]);
 
   // Follow the answer as it streams. `endRef` rather than measuring the
   // container, so this stays a short effect. Guarded on there being a
