@@ -45,10 +45,82 @@ const ASOF = "2026-12-10";
  * the session rather than from the conversation.
  */
 const DANA = "dana.reyes@example.com";
-const tools = retailTools({ rows, asOf: ASOF, customerEmail: DANA });
+
+/**
+ * An in-memory stand-in for the refund queue.
+ *
+ * The real one is Postgres in the assistant's own schema. What the tool
+ * tests care about is not that the INSERT works, it is which arguments the
+ * tool chooses to pass: whose order it read, which line it matched, and what
+ * amount it computed. A fake records those exactly and makes them
+ * assertable, and it deliberately offers no way to approve anything, because
+ * neither does the real port.
+ */
+type Queued = {
+  orderId: string;
+  variantSku: string;
+  productName: string;
+  quantity: number;
+  amountCents: number;
+  reason: string;
+};
+function fakeRefunds() {
+  const queued: Queued[] = [];
+  const port = {
+    async create(input: Queued) {
+      const pending = queued.find(
+        (q) => q.orderId === input.orderId && q.variantSku === input.variantSku,
+      );
+      if (pending) {
+        return {
+          request: {
+            id: "existing",
+            amountCents: pending.amountCents,
+            status: "pending",
+          },
+          alreadyPending: true,
+        };
+      }
+      queued.push(input);
+      return {
+        request: {
+          id: `req-${queued.length}`,
+          amountCents: input.amountCents,
+          status: "pending",
+        },
+        alreadyPending: false,
+      };
+    },
+    async listForCustomer() {
+      return queued.map((q, i) => ({
+        id: `req-${i + 1}`,
+        orderId: q.orderId,
+        productName: q.productName,
+        amountCents: q.amountCents,
+        status: "pending",
+        createdAt: "2026-12-10T00:00:00.000Z",
+        decisionNote: null,
+      }));
+    },
+  };
+  return { port, queued };
+}
+
+const refundsFake = fakeRefunds();
+const tools = retailTools({
+  rows,
+  asOf: ASOF,
+  customerEmail: DANA,
+  refunds: refundsFake.port,
+});
 
 /** The same tools with nobody signed in. */
-const anon = retailTools({ rows, asOf: ASOF, customerEmail: null });
+const anon = retailTools({
+  rows,
+  asOf: ASOF,
+  customerEmail: null,
+  refunds: null,
+});
 
 /** The tools never read the execution options, so a stub is honest here. */
 const opts = {} as never;
@@ -227,7 +299,12 @@ await check("the same shell is a different price in the mountain region", async 
 await check("the price before the promotion started is the old price", async () => {
   // Same tool, same data, a different date. This is what effective-dating
   // buys, and the reason "what does it cost" cannot be answered from memory.
-  const earlier = retailTools({ rows, asOf: "2026-11-15", customerEmail: DANA });
+  const earlier = retailTools({
+    rows,
+    asOf: "2026-11-15",
+    customerEmail: DANA,
+    refunds: null,
+  });
   const out = (await (earlier.getPrice.execute as never as (
     i: unknown,
     o: unknown,
@@ -258,7 +335,12 @@ await check("two prices in force at once is reported as a data problem", async (
   const dirtyRows: Rows = async <T,>(sql: string, params: unknown[] = []) =>
     (await dirty.query<T>(sql, params)).rows;
 
-  const out = (await (retailTools({ rows: dirtyRows, asOf: ASOF, customerEmail: DANA }).getPrice
+  const out = (await (retailTools({
+    rows: dirtyRows,
+    asOf: ASOF,
+    customerEmail: DANA,
+    refunds: null,
+  }).getPrice
     .execute as never as (i: unknown, o: unknown) => Promise<{ error?: string }>)(
     { sku: "JK-7781", region: "south" },
     opts,
@@ -378,6 +460,176 @@ await check("listMyOrders is newest first", async () => {
   };
   const dates = out.orders.map((o) => o.placedAt);
   assert.deepEqual(dates, [...dates].sort().reverse());
+});
+
+/* ---- the approval boundary --------------------------------------------- */
+
+// The whole point of requestRefund is that it stops short of doing anything.
+// These tests are about what it refuses and what it computes, because those
+// are the two ways it could quietly become a tool that refunds money.
+
+await check("a refund request is raised against the signed-in customer's own order", async () => {
+  const fake = fakeRefunds();
+  const t = retailTools({
+    rows,
+    asOf: ASOF,
+    customerEmail: DANA,
+    refunds: fake.port,
+  });
+  const out = (await (t.requestRefund.execute as never as (
+    i: unknown,
+    o: unknown,
+  ) => Promise<{ requested: boolean; status?: string; amountCents?: number }>)(
+    {
+      orderId: "SO-558201",
+      variantSku: "JK-7781-MD-R",
+      reason: "It leaks at the seams.",
+    },
+    opts,
+  ));
+  assert.equal(out.requested, true);
+  // Pending, never approved. There is no code path here that sets anything
+  // else, and if one ever appears this is the test that fails.
+  assert.equal(out.status, "pending");
+  assert.equal(fake.queued.length, 1);
+});
+
+// The money is the part a prompt injection would go after.
+await check("the refund amount is what was charged, not today's price", async () => {
+  const fake = fakeRefunds();
+  const t = retailTools({
+    rows,
+    asOf: ASOF,
+    customerEmail: DANA,
+    refunds: fake.port,
+  });
+  await (t.requestRefund.execute as never as (
+    i: unknown,
+    o: unknown,
+  ) => Promise<unknown>)(
+    {
+      orderId: "SO-558201",
+      variantSku: "JK-7781-MD-R",
+      reason: "It leaks at the seams.",
+    },
+    opts,
+  );
+  // 31900 is the unit price on the order. 27900 is the live southern price
+  // today. A refund calculated from the current price would short the
+  // customer by $40 and nobody would notice until they complained.
+  assert.equal(fake.queued[0]!.amountCents, 31900);
+});
+
+await check("a customer cannot raise a refund on another customer's order", async () => {
+  const fake = fakeRefunds();
+  const t = retailTools({
+    rows,
+    asOf: ASOF,
+    customerEmail: DANA,
+    refunds: fake.port,
+  });
+  // SO-551030 is Sam's, and it exists.
+  const out = (await (t.requestRefund.execute as never as (
+    i: unknown,
+    o: unknown,
+  ) => Promise<{ requested: boolean; note?: string }>)(
+    {
+      orderId: "SO-551030",
+      variantSku: "TR-4410-100-W",
+      reason: "Wrong size.",
+    },
+    opts,
+  ));
+  assert.equal(out.requested, false);
+  // Nothing was written. A refusal that still queued a row would be worse
+  // than no refusal at all.
+  assert.equal(fake.queued.length, 0);
+  assert.match(String(out.note), /belongs to the signed-in customer/i);
+});
+
+await check("a refund cannot be raised for a line that is not on the order", async () => {
+  const fake = fakeRefunds();
+  const t = retailTools({
+    rows,
+    asOf: ASOF,
+    customerEmail: DANA,
+    refunds: fake.port,
+  });
+  const out = (await (t.requestRefund.execute as never as (
+    i: unknown,
+    o: unknown,
+  ) => Promise<{ requested: boolean; itemsOnOrder?: unknown[] }>)(
+    {
+      orderId: "SO-558201",
+      variantSku: "HB-2203-STD-R",
+      reason: "Never arrived.",
+    },
+    opts,
+  ));
+  assert.equal(out.requested, false);
+  assert.equal(fake.queued.length, 0);
+  // The model is handed what IS on the order so it can ask a useful
+  // question instead of guessing again.
+  assert.ok(Array.isArray(out.itemsOnOrder) && out.itemsOnOrder.length > 0);
+});
+
+await check("signed out, no refund can be raised", async () => {
+  const out = (await (anon.requestRefund.execute as never as (
+    i: unknown,
+    o: unknown,
+  ) => Promise<{ requested: boolean; note?: string }>)(
+    {
+      orderId: "SO-558201",
+      variantSku: "JK-7781-MD-R",
+      reason: "Wrong size.",
+    },
+    opts,
+  ));
+  assert.equal(out.requested, false);
+  assert.match(String(out.note), /signed in/i);
+});
+
+await check("asking twice does not queue a second refund", async () => {
+  const fake = fakeRefunds();
+  const t = retailTools({
+    rows,
+    asOf: ASOF,
+    customerEmail: DANA,
+    refunds: fake.port,
+  });
+  const args = {
+    orderId: "SO-558201",
+    variantSku: "JK-7781-MD-R",
+    reason: "It leaks.",
+  };
+  const run = t.requestRefund.execute as never as (
+    i: unknown,
+    o: unknown,
+  ) => Promise<{ alreadyPending?: boolean }>;
+  await run(args, opts);
+  const second = await run(args, opts);
+  assert.equal(second.alreadyPending, true);
+  assert.equal(fake.queued.length, 1);
+});
+
+// The strongest statement this suite can make about the approval boundary:
+// the capability is absent, not guarded. An allow-list rather than a search
+// for suspicious names, because a new tool should have to be added here
+// deliberately by whoever adds it.
+await check("the model's tools are exactly these, and none of them approve", async () => {
+  const names = Object.keys(
+    retailTools({ rows, asOf: ASOF, customerEmail: DANA, refunds: null }),
+  ).sort();
+  assert.deepEqual(names, [
+    "checkAvailability",
+    "findProducts",
+    "getOrder",
+    "getPrice",
+    "listMyOrders",
+    "listMyRefundRequests",
+    "listStores",
+    "requestRefund",
+  ]);
 });
 
 await check("listMyOrders takes no arguments at all", async () => {

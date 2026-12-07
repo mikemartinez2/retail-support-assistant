@@ -44,6 +44,10 @@ const pool = new Pool({ connectionString: retailerUrl, max: 1 });
 const DEMO_USERS = [
   { name: "Dana Reyes", email: "dana.reyes@example.com" },
   { name: "Sam Okafor", email: "sam.okafor@example.com" },
+  // The support lead who approves refunds. An ordinary account: what makes
+  // it staff is being listed in STAFF_EMAILS on the server, not anything
+  // stored on the user record, so the role cannot be granted by signing up.
+  { name: "Priya Raman", email: "priya.raman@ridgeline.example" },
 ];
 
 /**
@@ -111,12 +115,11 @@ try {
   // foreign key to Better Auth's `user` table, which does not exist until
   // that migration has run. Applied through the assistant store's own pool,
   // which the migration has already opened.
-  const conversations = await readFile(
-    new URL("../lib/auth/conversations.sql", here),
-    "utf8",
-  );
-  await assistantStore().query(conversations);
-  console.log("applied lib/auth/conversations.sql");
+  for (const file of ["conversations.sql", "refunds.sql"]) {
+    const sql = await readFile(new URL(`../lib/auth/${file}`, here), "utf8");
+    await assistantStore().query(sql);
+    console.log(`applied lib/auth/${file}`);
+  }
 
   /* ---- 3. demo customers ----------------------------------------------- */
 

@@ -20,6 +20,11 @@ import { queryRows } from "@/lib/db/client.ts";
 import { credentialStrategy } from "@/lib/credentials.ts";
 import { getAuth } from "@/lib/auth/index.ts";
 import { conversationIdFor, saveTurn } from "@/lib/conversations.ts";
+import {
+  createRequest as createRefundRequest,
+  listForUser as listRefundsForUser,
+} from "@/lib/refunds.ts";
+import type { RefundPort } from "@/lib/retail/tools.ts";
 
 /**
  * Long enough for a few tool calls and a streamed answer, short enough that
@@ -78,8 +83,26 @@ export async function POST(req: Request) {
     ? await conversationIdFor(session.user.id, requestedConversationId)
     : null;
 
+  // The refund queue, bound to this session's user before the agent exists.
+  //
+  // Same shape as the identity above and for the same reason. The port
+  // closes over `session.user.id`, so there is no argument anywhere in the
+  // tool schema that says whose queue to write to. Null when signed out,
+  // which makes requestRefund refuse rather than write an orphan row.
+  const refunds: RefundPort | null = session
+    ? {
+        create: (input) =>
+          createRefundRequest({
+            ...input,
+            userId: session.user.id,
+            email: session.user.email,
+          }),
+        listForCustomer: () => listRefundsForUser(session.user.id),
+      }
+    : null;
+
   const asOf = today();
-  const agent = supportAgent({ rows: queryRows, asOf, customerEmail });
+  const agent = supportAgent({ rows: queryRows, asOf, customerEmail, refunds });
 
   const result = await agent.stream({
     messages: await convertToModelMessages(messages),

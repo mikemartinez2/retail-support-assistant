@@ -110,6 +110,25 @@ export function describeToolCall(
         detail: null,
       };
 
+    // The wording here is doing a job. A customer reading "Issued a refund"
+    // would believe their money was on its way, and the one thing this tool
+    // does not do is issue a refund. "Sent for approval" is what happened.
+    case "requestRefund": {
+      const orderId = str(input, "orderId");
+      return {
+        running: "Sending a refund request for approval",
+        done: "Sent a refund request for approval",
+        detail: orderId,
+      };
+    }
+
+    case "listMyRefundRequests":
+      return {
+        running: "Checking your refund requests",
+        done: "Checked your refund requests",
+        detail: null,
+      };
+
     default:
       // A tool added to lib/retail/tools.ts without a label here still
       // renders, using its own name. Degrading to the tool name beats

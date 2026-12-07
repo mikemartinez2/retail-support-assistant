@@ -80,6 +80,21 @@ check("running and done are different tenses", () => {
   }
 });
 
+// A label that overstated what happened would be the most expensive wrong
+// word in the product: the customer reads it as confirmation.
+check("a refund request is never described as a refund", () => {
+  const { running, done, detail } = describeToolCall("requestRefund", {
+    orderId: "SO-558201",
+    variantSku: "JK-7781-MD-R",
+    reason: "It leaks.",
+  });
+  assert.equal(detail, "SO-558201");
+  for (const label of [running, done]) {
+    assert.match(label, /approval/i);
+    assert.doesNotMatch(label, /issued|processed|approved|refunded/i);
+  }
+});
+
 check("an unknown tool degrades to its name instead of throwing", () => {
   // A tool added to the agent without a label here must still render.
   const { done } = describeToolCall("somethingNew", { a: 1 });

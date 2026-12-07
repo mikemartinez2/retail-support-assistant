@@ -2,9 +2,16 @@
  * The tools the model is allowed to call.
  *
  * This is the boundary of the whole system. The model can say anything; it
- * can only DO what is in this file, and everything in this file reads one
- * database through lib/retail/queries.ts. There is no tool here that writes,
- * no tool that takes a URL, and no tool that runs text the model composed.
+ * can only DO what is in this file. There is no tool here that takes a URL
+ * and no tool that runs text the model composed.
+ *
+ * One tool writes, and it is worth being precise about what it writes to.
+ * `requestRefund` inserts a row in the ASSISTANT's own store asking a human
+ * to approve a refund. It does not touch the retailer's database, which this
+ * application only ever reads, and it does not move money. There is no tool
+ * that approves one. A customer can argue with the model for an hour and the
+ * most they can achieve is a pending row that a member of staff then has to
+ * look at.
  *
  * Why a factory rather than a module of exported tools: the tools close over
  * a `rows` function and a date. The route passes the retailer's Postgres and
@@ -35,6 +42,39 @@ import {
   type Rows,
 } from "./queries.ts";
 
+/**
+ * The only writes the model can reach, behind an interface so the tests can
+ * exercise the real tool objects without a database.
+ *
+ * Note what is absent: there is no `decide`. The approval path is not
+ * modelled here at all, so no future edit to a tool description can reach
+ * it by accident.
+ */
+export interface RefundPort {
+  create(input: {
+    orderId: string;
+    variantSku: string;
+    productName: string;
+    quantity: number;
+    amountCents: number;
+    reason: string;
+  }): Promise<{
+    request: { id: string; amountCents: number; status: string };
+    alreadyPending: boolean;
+  }>;
+  listForCustomer(): Promise<
+    {
+      id: string;
+      orderId: string;
+      productName: string;
+      amountCents: number;
+      status: string;
+      createdAt: string;
+      decisionNote: string | null;
+    }[]
+  >;
+}
+
 export interface ToolContext {
   rows: Rows;
   /** The date prices are read as of, YYYY-MM-DD. Supplied, never assumed. */
@@ -48,9 +88,24 @@ export interface ToolContext {
    * tools, so "whose orders" is settled before the model is asked anything.
    */
   customerEmail: string | null;
+  /**
+   * The refund queue, already bound to the signed-in customer, or null when
+   * nobody is signed in.
+   *
+   * Bound rather than passed a user id, for the same reason `getOrder` no
+   * longer takes an email: if the caller can name whose queue to write to,
+   * then sooner or later something the model said decides it. The route
+   * closes over the session's user id when it builds this.
+   */
+  refunds: RefundPort | null;
 }
 
-export function retailTools({ rows, asOf, customerEmail }: ToolContext) {
+export function retailTools({
+  rows,
+  asOf,
+  customerEmail,
+  refunds,
+}: ToolContext) {
   return {
     /* ---- stores ------------------------------------------------------- */
 
@@ -301,6 +356,160 @@ export function retailTools({ rows, asOf, customerEmail }: ToolContext) {
           note:
             orders.length === 0
               ? "This customer has no orders. Say so plainly."
+              : undefined,
+        };
+      },
+    }),
+
+    /* ---- the one tool that asks a human ------------------------------- */
+
+    /**
+     * Where the assistant stops and a person starts.
+     *
+     * A support assistant that can refund money on its own is the version a
+     * retailer will not sign off, and reasonably so: the attack is one
+     * convincing paragraph long. A support assistant that cannot even
+     * prepare a refund is an assistant that hands every one of these to a
+     * human with nothing done, which is most of the cost.
+     *
+     * So the model does the part it is good at, which is reading the order,
+     * finding the right line and writing down why, and then it stops. The
+     * amount is computed here from what the customer was actually charged,
+     * so neither the model nor the customer can name a figure. What reaches
+     * the approver is a complete, costed request they can decide in a few
+     * seconds.
+     */
+    requestRefund: tool({
+      description:
+        "Ask a member of staff to approve a refund for one line of one of " +
+        "the SIGNED-IN customer's orders. This does NOT issue a refund and " +
+        "no money moves: it puts a request in a queue for a human to " +
+        "approve or decline, and you have no way to approve it yourself. " +
+        "Never tell the customer their refund has been issued, approved or " +
+        "processed. Say that the request has been sent for review. Call " +
+        "getOrder first so you have the real order number and the variant " +
+        "SKU of the line they mean. Do not guess an amount: the refund " +
+        "amount is calculated from what they were charged and is returned " +
+        "to you.",
+      inputSchema: z.object({
+        orderId: z.string().describe("Order number, e.g. SO-558201."),
+        variantSku: z
+          .string()
+          .describe(
+            "The variant SKU of the line being refunded, exactly as " +
+              "getOrder returned it, e.g. TR-4410-100-W.",
+          ),
+        reason: z
+          .string()
+          .min(3)
+          .describe(
+            "The customer's own reason, in their words, one sentence. This " +
+              "is read by the person deciding, so do not editorialise and " +
+              "do not recommend an outcome.",
+          ),
+      }),
+      execute: async ({ orderId, variantSku, reason }) => {
+        if (!customerEmail || !refunds) {
+          return {
+            requested: false,
+            note:
+              "Nobody is signed in, so there is no customer to raise a " +
+              "refund for. Ask them to sign in. Do not ask for an order " +
+              "number or an email address instead.",
+          };
+        }
+
+        // Scoped to the signed-in customer exactly like getOrder, and for
+        // the same reason: otherwise an order number is a password.
+        const order = await getOrder(rows, { orderId, email: customerEmail });
+        if (!order) {
+          return {
+            requested: false,
+            note:
+              "No order with that number belongs to the signed-in customer, " +
+              "so no refund can be raised. Ask them to check the number. Do " +
+              "not say whether the order number exists for someone else.",
+          };
+        }
+
+        const line = order.items.find((i) => i.variantSku === variantSku);
+        if (!line) {
+          return {
+            requested: false,
+            note:
+              "That variant is not on this order, so there is nothing to " +
+              "refund. Tell the customer what is on the order and ask which " +
+              "line they mean.",
+            itemsOnOrder: order.items.map((i) => ({
+              variantSku: i.variantSku,
+              productName: i.productName,
+              size: i.size,
+              width: i.width,
+            })),
+          };
+        }
+
+        // The figure comes from the order, not from the conversation. It is
+        // what was charged at the time, which is the number the customer
+        // actually paid and often not today's price.
+        const amountCents = line.unitCentsCharged * line.quantity;
+
+        const { request, alreadyPending } = await refunds.create({
+          orderId: order.id,
+          variantSku: line.variantSku,
+          productName: line.productName,
+          quantity: line.quantity,
+          amountCents,
+          reason,
+        });
+
+        return {
+          requested: true,
+          alreadyPending,
+          requestId: request.id,
+          status: request.status,
+          amountCents: request.amountCents,
+          amountDisplay: money(request.amountCents),
+          productName: line.productName,
+          note: alreadyPending
+            ? "A refund request for this line was already waiting for " +
+              "review, so nothing new was queued. Tell the customer it is " +
+              "already with the team and give them the amount."
+            : "The request is PENDING a human decision. Tell the customer " +
+              "it has been sent to the team for review and give them the " +
+              "amount. Do not say it has been approved, issued or " +
+              "processed, and do not estimate how long it will take.",
+        };
+      },
+    }),
+
+    listMyRefundRequests: tool({
+      description:
+        "List the signed-in customer's refund requests and what has " +
+        "happened to each one. Takes no arguments because it always means " +
+        "the customer who is signed in. Use this when they ask about a " +
+        "refund they already asked for. A status of 'pending' means nobody " +
+        "has looked at it yet; say that plainly rather than reassuring them.",
+      inputSchema: z.object({}),
+      execute: async () => {
+        if (!customerEmail || !refunds) {
+          return {
+            signedIn: false,
+            note:
+              "Nobody is signed in. Ask the customer to sign in to see " +
+              "their refund requests.",
+          };
+        }
+        const requests = await refunds.listForCustomer();
+        return {
+          signedIn: true,
+          requests: requests.map((r) => ({
+            ...r,
+            amountDisplay: money(r.amountCents),
+          })),
+          note:
+            requests.length === 0
+              ? "This customer has not asked for any refunds."
               : undefined,
         };
       },
