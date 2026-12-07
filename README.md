@@ -11,6 +11,25 @@ are.
 Built as a Solutions Architect take-home. The scenario is a composite of retail and
 distribution accounts rather than any one customer.
 
+**Live: https://retail-support-assistant.vercel.app**
+
+Sign in from the header with one click as `dana.reyes@example.com` or
+`sam.okafor@example.com`, password `demo-password-2026`. Both are seeded demo accounts
+holding nothing real, and the password is written here rather than hidden because that is
+the honest way to ship a demo credential.
+
+Three questions worth asking it, in order:
+
+1. *Do you have the Ridgeline trail runners in a 10 wide? I'm near Austin.* One question,
+   four lookups: stores, catalog, stock, price. Austin has to be resolved to a pricing
+   region before the price means anything.
+2. *Why was I charged more for the rain shell than it says now?* Signed in. The order
+   remembers what it charged; the price table is effective-dated. Both numbers are true.
+3. Then sign in as Dana and ask for order `SO-551030`, which is Sam's. The lookup runs
+   and comes back empty, because the SQL is scoped to the session's email rather than to
+   anything the conversation said. Another customer's order is indistinguishable from an
+   order that does not exist.
+
 ---
 
 ## The customer
@@ -397,6 +416,46 @@ my word for it.
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | |
 | `npm run build` | Production build |
+
+## Deploying it
+
+It is live at **https://retail-support-assistant.vercel.app**, running against a Supabase
+Postgres in `us-east-2`. Supabase rather than a Vercel-hosted database on purpose: the
+whole argument here is that the retailer's system of record stays in the retailer's
+estate, and provisioning it through the platform it is supposed to be separate from would
+undercut the point. The Supabase Vercel integration was declined for the same reason. It
+syncs a long-lived Postgres credential from one platform's config into another's, which
+is the exact move the customer's security team rejected twice.
+
+```bash
+vercel link
+vercel env add RETAILER_DATABASE_URL --environment=production
+npm run db:setup          # reads .env.local, seeds the retailer and auth schemas
+vercel deploy --prod
+```
+
+Four variables, all set per environment: `RETAILER_DATABASE_URL`, `BETTER_AUTH_SECRET`,
+`ASSISTANT_MODEL` and `CREDENTIAL_STRATEGY`. No provider API key, because the Gateway
+authenticates with the deployment's own OIDC token.
+
+### Rolling back
+
+Every deployment keeps its own immutable URL and stays built. Production is an alias
+pointing at one of them, so a rollback is an alias swap rather than a rebuild:
+
+```bash
+vercel rollback
+```
+
+That is seconds, not a CI run, and it is the answer to "what happens when the model
+starts behaving badly after a deploy". The same property is why a preview URL per branch
+is worth having: the retailer's security reviewer can be sent a working URL to poke at
+without anything being promoted.
+
+One default worth knowing, because it surprised me: the production alias is public, while
+each deployment's own immutable URL sits behind Vercel Authentication. That is the right
+way round, and it means a deployment URL pasted into a ticket does not quietly become a
+second public copy of the app.
 
 ### Wrinkles worth knowing
 
