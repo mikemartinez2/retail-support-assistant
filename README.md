@@ -9,14 +9,14 @@ are.
 > environment variable.
 
 Built as a Solutions Architect take-home. The scenario is a composite of retail and
-distribution accounts rather than any one customer.
+distribution accounts, not any one customer.
 
 **Live: https://retail-support-assistant.vercel.app**
 
 Sign in from the header with one click as `dana.reyes@example.com` or
 `sam.okafor@example.com`, password `demo-password-2026`. Both are seeded demo accounts
-holding nothing real, and the password is written here rather than hidden because that is
-the honest way to ship a demo credential.
+holding nothing real. The password is in this README on purpose: a demo credential should
+be findable and obviously protecting nothing.
 
 Three questions worth asking it, in order:
 
@@ -26,7 +26,7 @@ Three questions worth asking it, in order:
 2. *Why was I charged more for the rain shell than it says now?* Signed in. The order
    remembers what it charged; the price table is effective-dated. Both numbers are true.
 3. Then sign in as Dana and ask for order `SO-551030`, which is Sam's. The lookup runs
-   and comes back empty, because the SQL is scoped to the session's email rather than to
+   and comes back empty, because the SQL is scoped to the session's email and ignores
    anything the conversation said. Another customer's order is indistinguishable from an
    order that does not exist.
 
@@ -39,11 +39,11 @@ with regional pricing, platform team of twelve.
 
 | Layer | What they run today |
 |---|---|
-| Storefront | Next.js on **EKS**, behind **CloudFront** |
-| Releases | **Jenkins**, two-week train, rollback is a redeploy |
-| Data | **RDS Postgres** -- pricing, inventory, orders -- in a private VPC |
-| Services | Internal order-status and loyalty **APIs**, VPC-only |
-| Secrets | **Vault**, already the standard for every workload |
+| Storefront | Next.js on EKS, behind CloudFront |
+| Releases | Jenkins, two-week train, rollback is a redeploy |
+| Data | RDS Postgres (pricing, inventory, orders) in a private VPC |
+| Services | Internal order-status and loyalty APIs, VPC-only |
+| Secrets | Vault, already the standard for every workload |
 | Support | Human chat in business hours, a queue that triples in Q4 |
 
 ### The pain
@@ -59,7 +59,7 @@ waits two weeks behind a monolith deploy.
 2. **No long-lived model-provider API key in an environment variable.** This is what
    killed the second prototype.
 
-These are not obstacles to work around. They are the architecture.
+Both are fixed. The design starts from them.
 
 ---
 
@@ -71,30 +71,31 @@ Replacing EKS would be risk with no return. The storefront works.
 
 | Stays | Why |
 |---|---|
-| **EKS** | It works. Replacing a working platform buys nothing |
-| **RDS Postgres** | Data residency. It is the system of record |
-| **Internal order and loyalty APIs** | VPC-only by design, and that design is correct |
-| **Vault** | Already the credential standard. Vercel authenticates *to* it |
-| **CloudFront** | The assistant arrives behind the CDN they already run |
-| **Their AWS commitment** | Named spend, and procurement will ask |
+| EKS | It works. Replacing a working platform buys nothing |
+| RDS Postgres | Data residency. It is the system of record |
+| Internal order and loyalty APIs | VPC-only by design, and that design is correct |
+| Vault | Already the credential standard. Vercel authenticates *to* it |
+| CloudFront | The assistant arrives behind the CDN they already run |
+| Their AWS commitment | Named spend, and procurement will ask |
 
 ### What Vercel adds
 
 | Primitive | Why | In this demo |
 |---|---|---|
-| **Next.js on Vercel** | The assistant experience, incremental, behind the existing CDN | Built |
-| **AI Gateway** | One endpoint, model swap and failover, per-conversation cost. And OIDC instead of a provider key | Built |
-| **Secure Compute** | The production path to RDS and the private APIs: isolated network, static IPs, VPC peering | **Boundary mocked, path named** |
+| Next.js on Vercel | The assistant experience, incremental, behind the existing CDN | Built |
+| AI Gateway | One endpoint, model swap and failover, per-conversation cost, and OIDC instead of a provider key | Built |
+| Secure Compute | The production path to RDS and the private APIs: isolated network, static IPs, VPC peering | **Boundary mocked, path named** |
 | Fluid Compute | Active-CPU pricing on an agent that waits on models | Phase two |
 | Rolling Releases + Instant Rollback | The answer to the Jenkins train | Phase two |
 
-Three primitives, not eight. Fewer well-chosen pieces beat a catalog dump.
+Three primitives. I left Fluid Compute and Rolling Releases in phase two because I
+cannot demonstrate either one honestly in a take-home.
 
 ---
 
 ## What actually crosses the boundary
 
-Worth being exact about, because "nothing leaves" is the claim every AI vendor makes and
+I want to be exact here, because "nothing leaves" is the claim every AI vendor makes and
 it is almost never true. It is not true here either.
 
 **What never crosses:** the database itself. There is no replica on Vercel, no ETL job, no
@@ -116,9 +117,9 @@ nothing does:
 | AI Gateway with zero data retention | Prompts and completions are not retained by the Gateway or the provider |
 | Read-only credential | Enforced in the database grant, not in the application |
 
-The honest summary for a security review: **their system of record stays theirs, and the
-assistant sees a few rows at a time with no memory of them on the provider's side.** That
-is a claim that survives the follow-up question. "Nothing leaves" does not.
+The summary I would give a security review: their system of record stays theirs, and the
+assistant sees a few rows at a time with no memory of them on the provider's side. That
+claim survives the follow-up question. "Nothing leaves" does not.
 
 ---
 
@@ -186,17 +187,15 @@ to attach it to and inventing one to hold it would be worse.
 
 No credential lives on the Vercel side.
 
-The function presents a short-lived, workload-scoped **OIDC token**. Vault validates the
-claims and returns **dynamic database credentials** with a TTL. The model provider is
-reached the same way through the Gateway, so there is no provider key in an environment
-variable either.
-
-One pattern answers both of security's objections.
+The function presents a short-lived, workload-scoped OIDC token. Vault validates the
+claims and returns dynamic database credentials with a TTL. The model provider is reached
+the same way through the Gateway, so there is no provider key in an environment variable
+either. One pattern, both of the objections that killed the earlier prototypes.
 
 ### Why not Vercel Connect
 
-Because Connect is the right answer for the other half of this problem, and naming where
-it stops is the point.
+Because Connect is the right answer for the other half of this problem, and I would
+rather say where it stops than let someone find out later.
 
 [Vercel Connect](https://vercel.com/kb/guide/vercel-connect) is Vercel's own version of
 this argument, and it is a good one: *"Request tokens at runtime and avoid persisting them
@@ -214,17 +213,17 @@ So the split is deliberate:
 
 | Leg | Credential path |
 |---|---|
-| Model provider | **AI Gateway**, authenticated by the deployment's OIDC token |
-| SaaS systems | **Vercel Connect**, one connector per environment, least scope |
-| Postgres in their VPC | **OIDC into Vault**, dynamic credentials with a TTL, over Secure Compute |
+| Model provider | AI Gateway, authenticated by the deployment's OIDC token |
+| SaaS systems | Vercel Connect, one connector per environment, least scope |
+| Postgres in their VPC | OIDC into Vault, dynamic credentials with a TTL, over Secure Compute |
 
 Same principle on all three: the workload proves who it is and is handed something that
 expires.
 
 ### Why Vault and not RDS IAM authentication
 
-This is the question I would ask if someone brought me this design, so it belongs in the
-document rather than in my head.
+This is the question I would ask if someone brought me this design, so I should answer it
+here instead of waiting to be asked.
 
 Vercel documents a native path to exactly the same outcome, and it is good. A function
 exchanges its OIDC token for AWS credentials through
@@ -265,14 +264,14 @@ Vercel's own documentation of all this are in `docs/platform-feedback.md`.
 **The model never quotes a price it did not read from the system of record.**
 
 Every figure in an answer comes from a tool call against the retailer's data. The model
-phrases the answer; it does not calculate it. In retail that is not an engineering
-preference -- a wrong price is a legal problem.
+phrases the answer; it does not calculate it. In retail a wrong price is a legal
+problem, so this is not an engineering preference.
 
 ---
 
 ## How the rule is enforced
 
-Not by asking the model nicely. In four layers, each one narrower than the last:
+In four layers, each one narrower than the last:
 
 | Layer | File | What it makes impossible |
 |---|---|---|
@@ -280,14 +279,14 @@ Not by asking the model nicely. In four layers, each one narrower than the last:
 | The SQL | `lib/retail/queries.ts` | Every statement the app can run is a constant in one file, all of them `SELECT`. Values travel as parameters. There is no path from model output to a statement |
 | The tools | `lib/retail/tools.ts` | The only things the model can do. Money comes back pre-formatted so the model never divides by 100; "no price on file" comes back as an error that says *do not estimate one* |
 | The identity | `lib/auth/index.ts`, `app/api/chat/route.ts` | Whose data gets read is taken from the session, not from a tool argument. The model has no way to name another customer |
-| The instructions | `lib/agent.ts` | The weakest layer, and the only one a clever customer could argue with -- which is why the four below it do the real work |
+| The instructions | `lib/agent.ts` | The weakest layer, and the only one a clever customer could argue with. The four above it do the real work |
 
-The fourth layer is the one everybody writes and the one nobody should rely on. That
-ordering is the point.
+The instructions are the layer everybody writes and the one nobody should rely on, which
+is why they are last here.
 
 ### The awkward cases are the tested ones
 
-`npm test` runs 30 tests: the schema and the real tool objects against Postgres compiled
+`npm test` runs 41 tests: the schema and the real tool objects against Postgres compiled
 to WASM (PGlite), in-process, no Docker, no fixture database, so it runs in CI and on a
 laptop with nothing installed.
 
@@ -305,16 +304,16 @@ What it pins down:
   clause, because the model decides when to call that tool based on text a stranger typed
 - A wrong email and a non-existent order return the **identical** refusal, so nobody can
   confirm an order number exists by watching which error comes back
-- The price a customer was charged really does differ from today's price -- otherwise the
-  hardest demo question quietly stops demonstrating anything
+- The price a customer was charged really does differ from today's price. If a seed edit
+  ever makes them equal, the hardest demo question quietly stops demonstrating anything
 - One signed-in customer cannot read another's order, using a real order number that
   does exist; the refusal is identical to the one for an order that does not; and
   `getOrder`'s input schema has exactly one field, so an `email` parameter cannot
   reappear without a test failing
 
 What it does **not** test: whether the model follows its instructions. That needs a model
-and costs money per run. The tools are the part that can be held still, so they are the
-part under test -- and the gap is worth asking about.
+and costs money per run. The tools can be held still, so the tools are what is tested.
+Ask me about that gap.
 
 ---
 
@@ -328,14 +327,14 @@ Each answer carries its sources above the prose, in three levels. The first is a
 line per lookup, `Checked stock for the trail runner in Austin`, which is what a support
 lead reads. Expanding one shows the arguments and the shape of what came back. Behind a
 second control is the raw payload, which is what an engineer reads when they do not
-believe the first two. Nothing is hidden, and nothing is in your way.
+believe the first two. A customer never has to open any of it to read the answer.
 
 While an answer is being produced the status line names the lookup that is running rather
 than spinning. The header shows which credential path the deployment is using, and it says
 `credential: env` on the demo, because a badge that always reads green is worth nothing.
 
-The rest is ordinary care: one accent colour, system fonts, a dark theme that is a real
-theme rather than inverted greys, focus rings that survive keyboard navigation, reduced
+The rest is ordinary care: one accent colour, system fonts, a dark theme with its own
+palette instead of inverted greys, focus rings that survive keyboard navigation, reduced
 motion honoured, and the conversation list folded away on a narrow screen until there is
 something in it. No component library. Every element here is Tailwind on plain HTML,
 which is more code than importing a kit and the right trade for work I have to be able to
@@ -347,27 +346,36 @@ explain line by line.
 npm install
 ```
 
-The model is reached through the AI Gateway, so the one credential you need is a Vercel
-link:
+Copy the example environment file first, because the next step appends to it:
 
 ```bash
-npx vercel link && vercel env pull
+cp .env.example .env.local
 ```
 
-Then, in one terminal, a throwaway Postgres. This is PGlite, which is Postgres compiled
-to WASM, served over the real wire protocol. Nothing is installed and nothing persists:
+The model is reached through the AI Gateway, so the one credential you need is a Vercel
+link. This adds `VERCEL_OIDC_TOKEN` to `.env.local`, which is why it comes after the
+copy and not before:
+
+```bash
+npx vercel link
+```
+
+Then, in one terminal, a throwaway Postgres. This is PGlite, Postgres compiled to WASM
+and served over the real wire protocol. Nothing is installed and nothing persists:
 
 ```bash
 npm run db:local
 ```
 
-In another, point the app at it and set everything up. One command does the retailer's
-schema and demo data, the assistant's own schema, the auth tables and two demo
-customers:
+It prints the connection string it is listening on. Put that in `.env.local` as
+`RETAILER_DATABASE_URL`, replacing the placeholder the example file ships with:
 
 ```bash
-cp .env.example .env.local
+RETAILER_DATABASE_URL="postgres://postgres@127.0.0.1:5432/postgres"
 ```
+
+In another terminal, set everything up. One command does the retailer's schema and demo
+data, the assistant's own schema, the auth tables and two demo customers:
 
 ```bash
 npm run db:setup
@@ -377,14 +385,9 @@ npm run db:setup
 npm run dev
 ```
 
-Sign in as **`dana.reyes@example.com`** with **`demo-password-2026`** to reach the order
-tools. Products, stock and prices work without signing in. The second demo account is
-`sam.okafor@example.com` with the same password, which is the one to use when showing
-that one customer cannot read the other's orders.
-
-Those credentials are in this README on purpose. The exercise allows test credentials for
-a public demo, and a demo credential should be findable and obviously not protecting
-anything, rather than hidden and looking like a mistake.
+Sign in as `dana.reyes@example.com` with `demo-password-2026` to reach the order tools.
+Products, stock and prices work without signing in. Use the second account,
+`sam.okafor@example.com`, when showing that one customer cannot read the other's orders.
 
 For anything beyond local work, point `RETAILER_DATABASE_URL` at a Postgres that is
 **not** hosted on Vercel and run `npm run db:setup` against that instead. The deployed
@@ -393,8 +396,7 @@ every cold start.
 
 No provider SDK is imported and no provider API key exists in this project. The model is
 a bare `provider/model` string resolved by the Gateway, which on Vercel authenticates
-with the deployment's own OIDC token. Same pattern as the database credential, which is
-the point.
+with the deployment's own OIDC token. The same pattern as the database credential.
 
 **Which model this is running, since a demo should say.** The deployed version is set to
 `openai/gpt-oss-120b`, which is on the Gateway's free tier. It handles the four-step
@@ -402,8 +404,7 @@ tool chain the demo depends on, and it is not the model I would ship to a custom
 frontier model holds the "I cannot confirm that" discipline better under a question
 designed to talk it out of the rule, and that discipline is most of the product.
 
-Changing it is one environment variable and no code, which is the part of the Gateway
-worth noticing. The same swap is how a customer moves providers after a price change or
+Changing it is one environment variable and no code. The same swap is how a customer moves providers after a price change or
 an outage, and how you run an eval across three models before picking one. I would rather
 show the seam working on a cheap model than claim a good one and have the reviewer take
 my word for it.
@@ -420,10 +421,10 @@ my word for it.
 ## Deploying it
 
 It is live at **https://retail-support-assistant.vercel.app**, running against a Supabase
-Postgres in `us-east-2`. Supabase rather than a Vercel-hosted database on purpose: the
-whole argument here is that the retailer's system of record stays in the retailer's
-estate, and provisioning it through the platform it is supposed to be separate from would
-undercut the point. The Supabase Vercel integration was declined for the same reason. It
+Postgres in `us-east-2`. Supabase and not a Vercel-hosted database, on purpose: the whole
+argument here is that the retailer's system of record stays in the retailer's estate, and
+provisioning it through the platform it is supposed to sit apart from would undercut
+that. The Supabase Vercel integration was declined for the same reason. It
 syncs a long-lived Postgres credential from one platform's config into another's, which
 is the exact move the customer's security team rejected twice.
 
@@ -449,10 +450,10 @@ vercel rollback
 
 That is seconds, not a CI run, and it is the answer to "what happens when the model
 starts behaving badly after a deploy". The same property is why a preview URL per branch
-is worth having: the retailer's security reviewer can be sent a working URL to poke at
+earns its keep: the retailer's security reviewer can be sent a working URL to poke at
 without anything being promoted.
 
-One default worth knowing, because it surprised me: the production alias is public, while
+One default surprised me: the production alias is public, while
 each deployment's own immutable URL sits behind Vercel Authentication. That is the right
 way round, and it means a deployment URL pasted into a ticket does not quietly become a
 second public copy of the app.
@@ -464,8 +465,7 @@ imports like a bundler; Node's ESM loader does not guess, and the tests run unde
 native type stripping rather than a test framework. Explicit extensions are the one
 spelling both accept, which keeps the tests running the same files the app runs.
 
-**Three things only `next build` finds.** Worth knowing because each one looks like
-working code. `export const runtime` is rejected outright with Cache Components enabled.
+**Three things only `next build` finds.** Each one looks like working code. `export const runtime` is rejected outright with Cache Components enabled.
 Anything that builds a connection pool at module scope runs during build, where there is
 no database and should not be one, so the auth instance is created on first use and the
 route handler resolves it per request. And `useState(() => crypto.randomUUID())` fails

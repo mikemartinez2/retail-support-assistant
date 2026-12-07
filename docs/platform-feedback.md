@@ -7,11 +7,13 @@ about two days.
 
 ## What was genuinely good
 
-**AI Gateway as a model string.** `anthropic/claude-sonnet-5-5` with no provider SDK
-imported is a smaller interface than I expected. The practical consequence is that the
-model is configuration, so swapping it is an env var and not a code review. For the
-customer argument I am making, that no provider key exists anywhere in the project is
-worth more than the routing.
+**AI Gateway as a model string.** A bare `openai/gpt-oss-120b` with no provider SDK
+imported is a smaller interface than I expected, and it made the model configuration
+instead of code. I proved that the hard way: this demo was written against
+`anthropic/claude-sonnet-5-5` and moved to a free-tier model when I decided not to buy
+Gateway credit. That was one environment variable and no diff. For the customer argument
+I am making, no provider key existing anywhere in the project matters more than the
+routing does.
 
 **OIDC federation is better than its billing.** A function exchanging its own token for
 AWS credentials, on all plans, with a first-party package, is a strong answer to the
@@ -20,8 +22,7 @@ hardest time finding, which is the one piece of real feedback I have.
 
 **`next build` tells you the truth.** Seeing `/` marked static and `/api/chat` dynamic
 made me check whether a value I was rendering should have been per-request. It should
-not have been, but the output is what prompted the question. Build output that makes
-you think is rare.
+not have been, but I would not have asked without the build output saying so.
 
 **Error messages that name the fix.** The Cache Components rejection of
 `export const runtime` told me the constraint and linked the migration note. I removed
@@ -58,7 +59,8 @@ requirements, or how pooling interacts with a token that expires. Passing
 miss. A short "and here is the AWS half" section would save people a support ticket.
 
 **`AWS_REGION` not being stable by default** is documented, and I am glad it is, but it
-is the kind of thing that fails in preview and not locally. Worth more than a note.
+fails in preview and not locally, which is the expensive direction. I would put it in the
+RDS sample itself as a pinned `region`, where someone copying the snippet will see it.
 
 ## Smaller things
 
