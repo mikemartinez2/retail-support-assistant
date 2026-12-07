@@ -85,11 +85,17 @@ export function getAuth() {
  * works until something depends on an absolute URL and then fails in a way
  * that points at the wrong place.
  *
- * `VERCEL_URL` rather than `VERCEL_PROJECT_PRODUCTION_URL` on purpose: it is
- * the URL of THIS deployment, so a preview authenticates against itself.
- * Using the production URL would have every preview deployment issuing
- * cookies for production, which is the kind of thing that works in testing
- * and is wrong.
+ * Which URL depends on which environment, and getting this wrong is a real
+ * bug rather than a detail. `VERCEL_URL` is the URL of one specific
+ * deployment, something like `project-1rgb4i5c9.vercel.app`. Nobody visits
+ * that in production; they visit the stable alias. Setting baseURL to the
+ * deployment URL and then signing in on the alias means the Origin header
+ * does not match what Better Auth was told to expect, and every sign-in
+ * fails with "Invalid origin". It did.
+ *
+ * So: production authenticates against the stable production alias, and a
+ * preview authenticates against itself, which keeps a preview deployment
+ * from issuing cookies for production.
  *
  * Returning undefined locally is correct rather than lazy: there is no
  * stable localhost port to hardcode, and request-derived origin is right for
@@ -97,8 +103,32 @@ export function getAuth() {
  */
 function baseUrl(): string | undefined {
   if (process.env.BETTER_AUTH_URL) return process.env.BETTER_AUTH_URL;
+
+  if (process.env.VERCEL_ENV === "production") {
+    const production = process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    if (production) return `https://${production}`;
+  }
+
   if (process.env.VERCEL_URL) return `https://${process.env.VERCEL_URL}`;
   return undefined;
+}
+
+/**
+ * Every host this deployment can legitimately be reached on.
+ *
+ * One deployment answers on several names: its own immutable URL, the branch
+ * alias, and in production the project alias. A customer can arrive at any
+ * of them, and Better Auth rejects a request whose Origin is not one it
+ * knows. Listing them is the fix; widening the check to accept anything
+ * would not be.
+ */
+function trustedOrigins(): string[] {
+  const hosts = [
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_BRANCH_URL,
+    process.env.VERCEL_URL,
+  ];
+  return [...new Set(hosts.filter(Boolean).map((h) => `https://${h}`))];
 }
 
 export function authOptions(): BetterAuthOptions {
@@ -122,6 +152,7 @@ export function authOptions(): BetterAuthOptions {
     },
     secret: secret(),
     baseURL: baseUrl(),
+    trustedOrigins: trustedOrigins(),
     emailAndPassword: {
       enabled: true,
       // No verification mail in a demo with no mail provider. Said out loud
