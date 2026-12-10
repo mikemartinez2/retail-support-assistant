@@ -38,10 +38,53 @@ create table if not exists assistant.messages (
   -- shape belongs to the AI SDK and will change with it, and because
   -- replaying a conversation means handing these straight back.
   parts           jsonb not null,
+  -- Position in the conversation, written from the client's array index.
+  --
+  -- created_at cannot do this job. Every message of one turn is inserted in a
+  -- single transaction, and Postgres now() is transaction start time, so they
+  -- all carry an identical timestamp and `order by created_at` has no tiebreak
+  -- left. A reloaded conversation could come back with an answer above the
+  -- question that produced it. For this demo that is worse than cosmetic: the
+  -- provenance strip would sit under the wrong question, and the strip is the
+  -- whole argument.
+  ordinal         integer not null default 0,
   created_at      timestamptz not null default now()
 );
 
+-- For databases created before `ordinal` existed.
+--
+-- Adding the column is not enough on its own: every row already there would
+-- sort as 0. They are numbered once, in the order that was in effect when
+-- they were written, which is the best that data can be given. The guard
+-- makes this a no-op on every later run, so it cannot renumber rows that
+-- already carry a real ordinal.
+do $$
+begin
+  if not exists (
+    select 1 from information_schema.columns
+     where table_schema = 'assistant'
+       and table_name   = 'messages'
+       and column_name  = 'ordinal'
+  ) then
+    alter table assistant.messages add column ordinal integer not null default 0;
+
+    update assistant.messages m
+       set ordinal = numbered.n
+      from (
+        select id,
+               row_number() over (
+                 partition by conversation_id order by created_at, id
+               ) - 1 as n
+          from assistant.messages
+      ) numbered
+     where numbered.id = m.id;
+  end if;
+end $$;
+
 create index if not exists idx_conversations_user
   on assistant.conversations(user_id, updated_at desc);
-create index if not exists idx_messages_conversation
-  on assistant.messages(conversation_id, created_at);
+-- The old index was on (conversation_id, created_at), which is no longer the
+-- order anything is read in.
+drop index if exists assistant.idx_messages_conversation;
+create index if not exists idx_messages_order
+  on assistant.messages(conversation_id, ordinal);

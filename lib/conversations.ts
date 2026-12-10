@@ -59,6 +59,9 @@ export async function listConversations(
  * Note the join back to user_id: a conversation belonging to someone else
  * returns nothing rather than returning its messages. Passing a valid id you
  * do not own is indistinguishable from passing one that does not exist.
+ *
+ * Ordered by the stored ordinal, not by created_at. See the column's comment
+ * in lib/auth/conversations.sql for why created_at cannot order a turn.
  */
 export async function loadConversation(
   userId: string,
@@ -73,7 +76,7 @@ export async function loadConversation(
        from assistant.messages m
        join assistant.conversations c on c.id = m.conversation_id
       where m.conversation_id = $1 and c.user_id = $2
-      order by m.created_at`,
+      order by m.ordinal, m.created_at`,
     [conversationId, userId],
   );
   return rows;
@@ -118,19 +121,28 @@ export async function saveTurn(
       [conversationId, userId, title],
     );
 
+    // The ordinal counts the messages actually stored, so a message of some
+    // other role being skipped does not leave a hole. This runs over the
+    // whole conversation on every turn, which is what makes the ordinals
+    // consistent with each other rather than only within one turn.
+    let ordinal = 0;
     for (const message of messages) {
       if (message.role !== "user" && message.role !== "assistant") continue;
       await client.query(
-        `insert into assistant.messages (id, conversation_id, role, parts)
-              values ($1, $2, $3, $4)
-         on conflict (id) do update set parts = excluded.parts`,
+        `insert into assistant.messages (id, conversation_id, role, parts, ordinal)
+              values ($1, $2, $3, $4, $5)
+         on conflict (id) do update
+            set parts   = excluded.parts,
+                ordinal = excluded.ordinal`,
         [
           message.id,
           conversationId,
           message.role,
           JSON.stringify(message.parts),
+          ordinal,
         ],
       );
+      ordinal++;
     }
 
     await client.query("commit");

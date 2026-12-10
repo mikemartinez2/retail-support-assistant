@@ -342,9 +342,9 @@ is why they are last here.
 
 ### The awkward cases are the tested ones
 
-`npm test` runs 51 tests: the schema and the real tool objects against Postgres compiled
-to WASM (PGlite), in-process, no Docker, no fixture database, so it runs in CI and on a
-laptop with nothing installed.
+`npm test` runs 55 tests: the schema, the real tool objects and the conversation store
+against Postgres compiled to WASM (PGlite), in-process, no Docker, no fixture database,
+so it runs in CI and on a laptop with nothing installed.
 
 What it pins down:
 
@@ -370,6 +370,14 @@ What it pins down:
   is the price they were charged and not today's, asking twice does not queue a second
   one, and the set of tools the model is handed is asserted by name, so a tool that
   approves anything cannot be added quietly
+- A price lookup works whether it is given a product SKU or the variant SKU off an order
+  line, because the model reads the order line first and passes through what it read.
+  The tool schema asks for the product SKU; this is the test that says the ask does not
+  have to be obeyed
+- A saved conversation reads back in the order it was written. Every message of a turn
+  is inserted in one transaction, and `now()` is transaction start time, so they share a
+  timestamp and `created_at` cannot order them. The test asserts the timestamps really
+  are identical, so it fails if the reason the ordinal column exists ever changes
 
 What it does **not** test: whether the model follows its instructions. That needs a model
 and costs money per run. The tools can be held still, so the tools are what is tested.
@@ -473,7 +481,8 @@ my word for it.
 |---|---|
 | `npm run db:local` | Throwaway Postgres on 5432, `PGLITE_PORT` to move it. Development only |
 | `npm run db:setup` | Retailer schema and seed, assistant schema, auth tables, demo users. Idempotent |
-| `npm test` | 51 tests against PGlite in-process. Needs no database and no model |
+| `npm test` | 55 tests against PGlite in-process. Needs no database and no model |
+| `npm run test:conversations` | Just the conversation store's ordering and its migration |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | |
 | `npm run build` | Production build |
