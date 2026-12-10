@@ -18,7 +18,7 @@ Sign in from the header with one click as `dana.reyes@example.com` or
 holding nothing real. The password is in this README on purpose: a demo credential should
 be findable and obviously protecting nothing.
 
-Three questions worth asking it, in order:
+Four questions worth asking it, in order:
 
 1. *Do you have the Ridgeline trail runners in a 10 wide? I'm near Austin.* One question,
    four lookups: stores, catalog, stock, price. Austin has to be resolved to a pricing
@@ -342,7 +342,7 @@ is why they are last here.
 
 ### The awkward cases are the tested ones
 
-`npm test` runs 49 tests: the schema and the real tool objects against Postgres compiled
+`npm test` runs 51 tests: the schema and the real tool objects against Postgres compiled
 to WASM (PGlite), in-process, no Docker, no fixture database, so it runs in CI and on a
 laptop with nothing installed.
 
@@ -473,7 +473,7 @@ my word for it.
 |---|---|
 | `npm run db:local` | Throwaway Postgres on 5432, `PGLITE_PORT` to move it. Development only |
 | `npm run db:setup` | Retailer schema and seed, assistant schema, auth tables, demo users. Idempotent |
-| `npm test` | 49 tests against PGlite in-process. Needs no database and no model |
+| `npm test` | 51 tests against PGlite in-process. Needs no database and no model |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | |
 | `npm run build` | Production build |

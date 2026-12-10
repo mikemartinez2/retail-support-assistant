@@ -287,6 +287,36 @@ await check("the southern price of the shell is the live promotion", async () =>
   assert.equal(out.asOf, ASOF);
 });
 
+await check("a variant SKU off an order line prices the same as its product", async () => {
+  // The order line for SO-558201 carries JK-7781-MD-R, and a model that has
+  // just read the order passes that through. The deployed demo did exactly
+  // this and got no price back. The tool schema asks for the product SKU;
+  // this test is why that ask does not have to be obeyed.
+  const variant = (await call("getPrice", {
+    sku: "JK-7781-MD-R",
+    region: "south",
+  })) as { sku: string; priceDisplay: string; error?: string };
+  const product = (await call("getPrice", { sku: "JK-7781", region: "south" })) as {
+    sku: string;
+    priceDisplay: string;
+  };
+  assert.equal(variant.error, undefined);
+  assert.equal(variant.priceDisplay, product.priceDisplay);
+  // The resolved product SKU comes back, so the provenance line names the
+  // row that was actually read.
+  assert.equal(variant.sku, product.sku);
+  assert.equal(variant.sku, "JK-7781");
+});
+
+await check("a SKU that is neither a product nor a variant still has no price", async () => {
+  const out = (await call("getPrice", { sku: "NOPE-0000", region: "south" })) as {
+    error?: string;
+    priceCents?: number;
+  };
+  assert.equal(out.priceCents, undefined);
+  assert.match(String(out.error), /Do not estimate/i);
+});
+
 await check("the same shell is a different price in the mountain region", async () => {
   const out = (await call("getPrice", { sku: "JK-7781", region: "mountain" })) as {
     priceCents: number;

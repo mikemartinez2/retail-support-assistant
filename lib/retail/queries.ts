@@ -274,6 +274,15 @@ export async function checkAvailability(
  * At most one row per (sku, region) can satisfy this predicate if the data is
  * sane. The caller gets a list anyway, so overlapping rows show up as a
  * detectable problem instead of a silently chosen winner.
+ *
+ * The sku argument accepts either a product SKU or a variant SKU. Prices are
+ * per product, and the tool schema says so, but an order line carries the
+ * variant SKU and a model that has just read one passes it straight through.
+ * That is what happened on the deployed demo: a price lookup for
+ * JK-7781-MD-R returned nothing, and the assistant then correctly refused to
+ * guess a price it could not read. Resolving the variant here costs a
+ * subquery and no extra round trip, and leaves the model nothing to
+ * remember. An unknown sku still returns no rows.
  */
 export async function getPrice(
   rows: Rows,
@@ -291,7 +300,9 @@ export async function getPrice(
             p.effective_from, p.effective_to
        from prices p
        join products pr on pr.sku = p.sku
-      where p.sku = $1 and p.region = $2
+      where p.sku = coalesce(
+              (select v.sku from variants v where v.variant_sku = $1), $1)
+        and p.region = $2
         and p.effective_from <= $3::date
         and (p.effective_to is null or p.effective_to >= $3::date)
       order by p.effective_from desc`,

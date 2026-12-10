@@ -222,7 +222,13 @@ export function retailTools({
         "Quote `priceDisplay` verbatim and do not compute discounts, " +
         "percentages or totals that are not in the result.",
       inputSchema: z.object({
-        sku: z.string().describe("Product SKU, e.g. JK-7781. Prices are per product, not per variant."),
+        sku: z
+          .string()
+          .describe(
+            "Product SKU, e.g. JK-7781. Prices are per product. A variant SKU " +
+              "such as JK-7781-MD-R is resolved to its product, so an order " +
+              "line can be passed through as it is.",
+          ),
         region: z
           .string()
           .describe("Pricing region from listStores, e.g. south. Not a city name."),
