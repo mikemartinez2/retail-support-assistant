@@ -342,7 +342,7 @@ is why they are last here.
 
 ### The awkward cases are the tested ones
 
-`npm test` runs 55 tests: the schema, the real tool objects and the conversation store
+`npm test` runs 57 tests: the schema, the real tool objects and the conversation store
 against Postgres compiled to WASM (PGlite), in-process, no Docker, no fixture database,
 so it runs in CI and on a laptop with nothing installed.
 
@@ -378,6 +378,10 @@ What it pins down:
   is inserted in one transaction, and `now()` is transaction start time, so they share a
   timestamp and `created_at` cannot order them. The test asserts the timestamps really
   are identical, so it fails if the reason the ordinal column exists ever changes
+- A message with an empty id cannot be stored. The id is the conflict target of the
+  upsert, so one empty-id row would collect every answer the server wrote and keep the
+  `conversation_id` it was created under. A found bug, not a hypothetical one: a check
+  constraint now refuses the row and `saveTurn` refuses it before that
 
 What it does **not** test: whether the model follows its instructions. That needs a model
 and costs money per run. The tools can be held still, so the tools are what is tested.
@@ -481,7 +485,7 @@ my word for it.
 |---|---|
 | `npm run db:local` | Throwaway Postgres on 5432, `PGLITE_PORT` to move it. Development only |
 | `npm run db:setup` | Retailer schema and seed, assistant schema, auth tables, demo users. Idempotent |
-| `npm test` | 55 tests against PGlite in-process. Needs no database and no model |
+| `npm test` | 57 tests against PGlite in-process. Needs no database and no model |
 | `npm run test:conversations` | Just the conversation store's ordering and its migration |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run lint` | |

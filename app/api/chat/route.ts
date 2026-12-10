@@ -14,7 +14,11 @@
  * reaches the retailer's private network through Secure Compute, which is a
  * Node-runtime feature.
  */
-import { convertToModelMessages, type UIMessage } from "ai";
+import {
+  convertToModelMessages,
+  createIdGenerator,
+  type UIMessage,
+} from "ai";
 import { supportAgent, today } from "@/lib/agent.ts";
 import { queryRows } from "@/lib/db/client.ts";
 import { credentialStrategy } from "@/lib/credentials.ts";
@@ -119,6 +123,26 @@ export async function POST(req: Request) {
     // conversation was a column of answers with no questions above them.
     // Passing the messages in means the callback sees the whole thread.
     originalMessages: messages,
+
+    // Without this the AI SDK gives the response message an id of "", and
+    // id is the primary key of assistant.messages. Every answer the server
+    // wrote then upserted onto one shared row, which kept the conversation_id
+    // of whichever conversation created it first. Two symptoms, one cause:
+    // conversations looked like they were missing their last answer, because
+    // that answer had gone to a row belonging to somebody else's thread.
+    //
+    // The second symptom is the one that matters here. loadConversation
+    // filters by user_id, so a customer cannot read a row outside their own
+    // conversations, but one customer's answer could land in a row that
+    // another customer's conversation owned, and then they could. For a
+    // project whose whole argument is that the data boundary holds, this was
+    // the worst available bug.
+    //
+    // Answers kept appearing anyway because the next request re-sent the
+    // whole thread, and the client had given its own copy a real id. Each
+    // turn's answer was saved by the turn after it, which is why only the
+    // most recent one was ever missing.
+    generateMessageId: createIdGenerator({ prefix: "msg", size: 24 }),
 
     onFinish: async ({ messages: finished, isAborted }) => {
       // Nothing is stored for anonymous visitors, and nothing is stored for

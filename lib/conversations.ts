@@ -128,6 +128,20 @@ export async function saveTurn(
     let ordinal = 0;
     for (const message of messages) {
       if (message.role !== "user" && message.role !== "assistant") continue;
+
+      // An id is what keeps one turn's answer out of another conversation's
+      // row, because the insert below upserts on it. A message that arrives
+      // without one is a bug upstream, and writing it anyway is how a row
+      // ends up holding an answer from a thread it does not belong to. The
+      // whole turn fails instead; the route logs it and the customer still
+      // reads the answer they are already being shown.
+      if (!message.id) {
+        throw new Error(
+          `A ${message.role} message arrived with no id, so it cannot be ` +
+            "stored without risking another conversation's row. See " +
+            "generateMessageId in app/api/chat/route.ts.",
+        );
+      }
       await client.query(
         `insert into assistant.messages (id, conversation_id, role, parts, ordinal)
               values ($1, $2, $3, $4, $5)

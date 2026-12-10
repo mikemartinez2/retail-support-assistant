@@ -29,7 +29,12 @@ create table if not exists assistant.conversations (
 );
 
 create table if not exists assistant.messages (
-  id              text primary key,
+  -- The check is the last line of defence on a value that only ever arrives
+  -- from outside. The AI SDK gives a response message an id of "" when no
+  -- generateMessageId is supplied, and because this is the primary key every
+  -- such answer upserted onto one shared row and took that row's
+  -- conversation_id with it. See the comment in app/api/chat/route.ts.
+  id              text primary key check (id <> ''),
   conversation_id text not null
                     references assistant.conversations(id) on delete cascade,
   role            text not null,          -- user | assistant
@@ -58,6 +63,15 @@ create table if not exists assistant.messages (
 -- they were written, which is the best that data can be given. The guard
 -- makes this a no-op on every later run, so it cannot renumber rows that
 -- already carry a real ordinal.
+-- The empty-id rows written before the check existed. Each one holds an
+-- answer that was generated in some other conversation, so there is nothing
+-- here worth keeping and the constraint cannot be added while they remain.
+delete from assistant.messages where id = '';
+
+alter table assistant.messages drop constraint if exists messages_id_not_empty;
+alter table assistant.messages
+  add constraint messages_id_not_empty check (id <> '');
+
 do $$
 begin
   if not exists (

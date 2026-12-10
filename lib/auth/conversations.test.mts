@@ -123,6 +123,63 @@ await check("a later turn does not reorder the turns before it", async () => {
   );
 });
 
+/* ---- an id that is not an id -------------------------------------------- */
+
+await check("a message with an empty id cannot be stored at all", async () => {
+  const db = await freshDb();
+  await db.exec(conversationsSql);
+  await db.query(
+    `insert into assistant.conversations (id, user_id) values ('c-5', 'u-dana')`,
+  );
+  // This is what the AI SDK wrote before generateMessageId was supplied. The
+  // id is the conflict target, so one such row would collect every answer the
+  // server produced and keep its own conversation_id while doing it.
+  await assert.rejects(
+    db.query(
+      `insert into assistant.messages (id, conversation_id, role, parts, ordinal)
+            values ('', 'c-5', 'assistant', '[]', 0)`,
+    ),
+    /messages_id_not_empty|check constraint/i,
+  );
+});
+
+await check("the migration clears empty-id rows that predate the check", async () => {
+  const db = await freshDb();
+  await db.exec(`
+    create table assistant.conversations (
+      id text primary key,
+      user_id text not null references assistant."user"(id) on delete cascade,
+      title text,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now()
+    );
+    create table assistant.messages (
+      id text primary key,
+      conversation_id text not null
+        references assistant.conversations(id) on delete cascade,
+      role text not null,
+      parts jsonb not null,
+      created_at timestamptz not null default now()
+    );
+    insert into assistant.conversations (id, user_id) values ('c-6', 'u-dana');
+    insert into assistant.messages (id, conversation_id, role, parts)
+      values ('c-6-m0', 'c-6', 'user', '[]'),
+             ('', 'c-6', 'assistant', '[]');
+  `);
+
+  await db.exec(conversationsSql);
+
+  assert.deepEqual(
+    (
+      await db.query<{ id: string }>(
+        `select id from assistant.messages order by id`,
+      )
+    ).rows,
+    [{ id: "c-6-m0" }],
+    "the empty-id row should be gone and the real one kept",
+  );
+});
+
 /* ---- the migration for databases that predate the column --------------- */
 
 await check("an existing table gains the column and its rows are numbered", async () => {
