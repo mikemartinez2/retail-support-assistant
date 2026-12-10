@@ -45,3 +45,6 @@ next-env.d.ts
 
 # ...but the example is documentation, not a credential, and a reviewer needs it.
 !.env.example
+
+# Claude Code session files
+.claude/
