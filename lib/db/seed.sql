@@ -55,7 +55,10 @@ insert into inventory (variant_sku, store_id, on_hand, reserved) values
   ('JK-7781-LG-R',  'den-01', 4, 0);
 
 -- Regional difference on the trail runner, and a live promotion on the shell
--- that an assistant working from last month's catalog would miss.
+-- that an assistant working from last month's catalog would miss. The shell's
+-- southern price has no gap in it: list, then the promotion, then back to list.
+-- A gap would make getPrice return "no price on file" on the demo's own
+-- question, which is correct behaviour answering the wrong question.
 insert into prices (sku, region, price_cents, effective_from, effective_to) values
   ('TR-4410', 'south',    14000, date '2026-01-01', null),
   ('TR-4410', 'mountain', 14500, date '2026-01-01', null),
@@ -64,7 +67,8 @@ insert into prices (sku, region, price_cents, effective_from, effective_to) valu
   ('HB-2203', 'mountain', 22900, date '2026-01-01', null),
   ('HB-2203', 'pacific',  23900, date '2026-01-01', null),
   ('JK-7781', 'south',    31900, date '2026-01-01', date '2026-11-30'),
-  ('JK-7781', 'south',    27900, date '2026-12-01', date '2026-12-26'),
+  ('JK-7781', 'south',    27900, date '2026-12-01', date '2027-03-31'),
+  ('JK-7781', 'south',    31900, date '2027-04-01', null),
   ('JK-7781', 'mountain', 31900, date '2026-01-01', null),
   ('JK-7781', 'pacific',  31900, date '2026-01-01', null);
 

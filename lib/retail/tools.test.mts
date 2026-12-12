@@ -34,9 +34,11 @@ const rows: Rows = async <T,>(sql: string, params: unknown[] = []) =>
   (await db.query<T>(sql, params)).rows;
 
 /**
- * The seed's promotion runs 2026-12-01 to 2026-12-26, so the tests pin a date
+ * The seed's promotion runs 2026-12-01 to 2027-03-31, so the tests pin a date
  * inside it rather than using the real clock. A test suite that starts
- * failing on 27 December is a test suite nobody trusts.
+ * failing on 27 December is a test suite nobody trusts. The seed also puts the
+ * southern price back to list the day the promotion ends, so the running app
+ * never falls into a gap either.
  */
 const ASOF = "2026-12-10";
 /**
@@ -283,7 +285,7 @@ await check("the southern price of the shell is the live promotion", async () =>
   // The model is handed the formatted string so it never divides by 100.
   assert.equal(out.priceDisplay, "$279.00");
   assert.equal(out.isPromotional, true);
-  assert.equal(out.effectiveTo, "2026-12-26");
+  assert.equal(out.effectiveTo, "2027-03-31");
   assert.equal(out.asOf, ASOF);
 });
 
