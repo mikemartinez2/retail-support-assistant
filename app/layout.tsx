@@ -18,7 +18,11 @@ export const metadata: Metadata = {
     "Support assistant grounded in the retailer's own pricing, inventory and order data.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   return (
     <html
       lang="en"
