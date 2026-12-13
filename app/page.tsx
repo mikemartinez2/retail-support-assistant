@@ -4,10 +4,7 @@ import { DEFAULT_FALLBACK, DEFAULT_MODEL, MODEL_OPTIONS } from "@/lib/agent.ts";
 import { credentialStrategy, databaseHostLabel } from "@/lib/credentials.ts";
 import { DEMO_CUSTOMERS, readSessionEmail } from "@/lib/session.ts";
 
-/**
- * Dynamic server entry point. Reads runtime metadata and the signed session
- * cookie on the server so only safe display labels reach the browser.
- */
+/** Dynamic server entry point passing safe runtime labels and signed cookie session to the client UI. */
 export const dynamic = "force-dynamic";
 
 export default async function Home() {

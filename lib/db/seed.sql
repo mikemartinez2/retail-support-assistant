@@ -1,14 +1,4 @@
--- Seed data for the demo.
---
--- Outdoor and footwear specialty retail. Small enough to read in one sitting,
--- and shaped so the interesting cases actually exist:
---
---   * the same product costs different money in two regions
---   * one product is on promotion right now, through an effective-dated row
---   * a size is in stock in one store and not another
---   * one order is mid-flight and one is delivered
---
--- Those are the cases that catch an assistant answering from memory.
+-- Demo seed data for Ridgeline Outfitters (regional pricing, per-store stock, sample orders).
 
 truncate order_items, orders, inventory, prices, variants, products, stores restart identity cascade;
 
@@ -34,9 +24,7 @@ insert into variants (variant_sku, sku, size, width, color) values
   ('JK-7781-MD-R',  'JK-7781', 'M',   'R',   'Black'),
   ('JK-7781-LG-R',  'JK-7781', 'L',   'R',   'Black');
 
--- The wide 10 is the one that is stocked in Austin and nowhere else. That is
--- the demo question, and it has to be true in the data rather than in a
--- prompt.
+-- Size 10 wide (EE) is stocked only at Austin (atx-01) for the stock lookup demo.
 insert into inventory (variant_sku, store_id, on_hand, reserved) values
   ('TR-4410-100-D', 'atx-01', 4, 1),
   ('TR-4410-100-D', 'den-01', 2, 0),
@@ -54,11 +42,7 @@ insert into inventory (variant_sku, store_id, on_hand, reserved) values
   ('JK-7781-MD-R',  'sea-01', 7, 0),
   ('JK-7781-LG-R',  'den-01', 4, 0);
 
--- Regional difference on the trail runner, and a live promotion on the shell
--- that an assistant working from last month's catalog would miss. The shell's
--- southern price has no gap in it: list, then the promotion, then back to list.
--- A gap would make getPrice return "no price on file" on the demo's own
--- question, which is correct behaviour answering the wrong question.
+-- Regional pricing plus a continuous south promo window on the rain shell (JK-7781).
 insert into prices (sku, region, price_cents, effective_from, effective_to) values
   ('TR-4410', 'south',    14000, date '2026-01-01', null),
   ('TR-4410', 'mountain', 14500, date '2026-01-01', null),
@@ -80,9 +64,7 @@ insert into orders (id, email, status, placed_at, ship_eta, store_id, tracking) 
   ('SO-551030', 'sam.okafor@example.com', 'delivered',
    timestamptz '2026-11-09 17:05:00-07', date '2026-11-14', 'den-01', '1Z999AA10198765432');
 
--- unit_cents is what was charged then, which is not today's price on the
--- shell. "Why was I charged more than it says now" is a real support call and
--- the data has to be able to answer it.
+-- unit_cents records the historical price charged at order time ($319 vs $279 promo).
 insert into order_items (order_id, variant_sku, quantity, unit_cents) values
   ('SO-558201', 'JK-7781-MD-R',  1, 31900),
   ('SO-558201', 'HB-2203-OS-R',  1, 22900),

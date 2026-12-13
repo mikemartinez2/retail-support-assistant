@@ -9,13 +9,7 @@ import { credentialStrategy } from "@/lib/credentials.ts";
 import { queryRows } from "@/lib/db/client.ts";
 import { readSessionEmail } from "@/lib/session.ts";
 
-/**
- * Chat endpoint running on Vercel Fluid Compute (Node runtime).
- *
- * 1. Reads the signed customer session cookie on the server (model cannot spoof it).
- * 2. Runs ToolLoopAgent through Vercel AI Gateway with automatic provider failover.
- * 3. Streams both tool provenance and per-turn telemetry (model, latency, tokens, cost).
- */
+/** Chat endpoint on Fluid Compute: reads signed session cookie, runs ToolLoopAgent via AI Gateway, streams provenance + telemetry. */
 
 export const maxDuration = 60;
 

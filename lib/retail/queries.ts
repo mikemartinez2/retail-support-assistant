@@ -1,10 +1,4 @@
-/**
- * All SQL queries this application can run against the retailer's Postgres.
- *
- * Every function here is a parameterized SELECT. Nothing in this app writes
- * to the retailer's database, and keeping all SQL in one file makes security
- * review straightforward.
- */
+/** Read-only parameterized SELECT queries against the retailer's Postgres. */
 
 export type Rows = <T>(sql: string, params?: unknown[]) => Promise<T[]>;
 

@@ -2,11 +2,8 @@ import { ToolLoopAgent, stepCountIs } from "ai";
 import { retailTools, type ToolContext } from "./retail/tools.ts";
 
 /**
- * Support assistant built with Vercel AI SDK (ToolLoopAgent) and AI Gateway.
- *
- * Models are plain "provider/model" strings resolved by Vercel AI Gateway using
- * the deployment's OIDC token. There are no provider SDK imports and no static
- * provider API keys in this codebase.
+ * Support assistant using AI SDK (ToolLoopAgent) and Vercel AI Gateway.
+ * Bare "provider/model" strings authenticate via OIDC with no provider SDKs or API keys.
  */
 
 export const MODEL_OPTIONS = [

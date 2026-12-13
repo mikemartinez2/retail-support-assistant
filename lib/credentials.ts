@@ -1,21 +1,11 @@
 /**
- * Database credential seam for the retailer's Postgres.
+ * Credential seam for the retailer's Postgres.
  *
- * Production target (Vault + OIDC over Secure Compute):
- *   1. Vercel Function sends its short-lived VERCEL_OIDC_TOKEN to Vault JWT auth.
- *   2. Vault validates the issuer, project, and environment claims.
- *   3. Vault issues a dynamic read-only Postgres credential with a short TTL.
- *   4. Vercel connects over Secure Compute (static egress IPs + AWS VPC peering).
- *
- * Alternative for AWS accounts without Vault:
- *   Exchange VERCEL_OIDC_TOKEN via AWS STS AssumeRoleWithWebIdentity
- *   (@vercel/oidc-aws-credentials-provider) and sign an RDS IAM auth token
- *   (@aws-sdk/rds-signer) on each new pool connection.
- *
- * Demo path:
- *   Uses RETAILER_DATABASE_URL ("env") because there is no live Vault or private
- *   VPC in a take-home. Keeping this interface separate means moving to Vault or
- *   RDS IAM replaces one function instead of the query layer.
+ * Production target ("vault-oidc"): exchange VERCEL_OIDC_TOKEN with HashiCorp Vault
+ * over Secure Compute VPC peering for a short-lived read-only Postgres lease.
+ * AWS alternative ("aws-rds-iam"): exchange VERCEL_OIDC_TOKEN via AWS STS and sign
+ * an RDS IAM token per connection (simpler when a customer does not run Vault).
+ * Demo path ("env"): reads RETAILER_DATABASE_URL so the query layer stays unchanged.
  */
 
 export type CredentialStrategy = "env" | "vault-oidc" | "aws-rds-iam";
@@ -56,10 +46,7 @@ export async function getDatabaseCredential(): Promise<DatabaseCredential> {
   }
 }
 
-/**
- * Safe display label for the external database host (no credentials exposed).
- * Shown in the UI boundary bar so reviewers can see which external host is queried.
- */
+/** Returns only the DB hostname (never credentials) for the header status bar. */
 export function databaseHostLabel(): string {
   const raw = process.env.RETAILER_DATABASE_URL;
   if (!raw) return "unconfigured";

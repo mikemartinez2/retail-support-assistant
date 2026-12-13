@@ -1,12 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**
- * Lightweight signed-cookie session for the demo.
- *
- * In production, Vercel validates the retailer's existing storefront session
- * cookie or JWT behind CloudFront so there is no second user database to sync.
- * Here we sign a tiny HTTP-only cookie with HMAC-SHA256 so customer identity
- * still comes from the server cookie rather than from the chat prompt.
+ * HMAC-signed HTTP-only cookie for the demo persona switcher.
+ * In production, Vercel validates the storefront's existing session cookie behind CloudFront.
  */
 
 export const SESSION_COOKIE = "ridgeline_demo_session";

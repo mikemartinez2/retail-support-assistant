@@ -4,11 +4,7 @@ import { getDatabaseCredential } from "../credentials.ts";
 import type { Rows } from "../retail/queries.ts";
 
 /**
- * Read-only Postgres connection pool to the retailer's system of record.
- *
- * Uses `pg` + `attachDatabasePool` from `@vercel/functions`, which is Vercel's
- * recommended Fluid Compute pattern so idle connections drain cleanly before a
- * function instance suspends.
+ * Read-only Postgres pool with attachDatabasePool for Fluid Compute connection draining.
  */
 
 let pool: Pool | null = null;

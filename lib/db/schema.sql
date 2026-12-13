@@ -1,14 +1,4 @@
--- The retailer's system of record.
---
--- This stands in for RDS Postgres inside their VPC. It is deliberately NOT a
--- Vercel-hosted database: the whole premise of the design is that the data
--- does not move, so the demo would be arguing against itself if the data
--- lived on the same platform as the application.
---
--- Shape is small but real. Regional pricing and per-store inventory are here
--- because they are the two things a shopping assistant gets wrong when it is
--- allowed to guess: a price that is right in one region is wrong in another,
--- and "in stock" means nothing without a store.
+-- Retailer system of record (stands in for private VPC RDS Postgres).
 
 create table if not exists stores (
   id          text primary key,
@@ -26,8 +16,7 @@ create table if not exists products (
   description text not null
 );
 
--- Size and width are separate columns rather than one "variant" string
--- because customers ask for them separately ("a 10 wide").
+-- Size and width are separate columns so queries can filter on both (e.g. "10 wide").
 create table if not exists variants (
   variant_sku text primary key,
   sku         text not null references products(sku),
@@ -44,9 +33,7 @@ create table if not exists inventory (
   primary key (variant_sku, store_id)
 );
 
--- Prices are effective-dated and per region. A promotion is a row with an end
--- date, not an edit, which is why "what does it cost" is a query and not a
--- lookup -- and why the assistant must never answer it from memory.
+-- Effective-dated regional pricing. Promotions are date-bounded rows.
 create table if not exists prices (
   sku            text not null references products(sku),
   region         text not null,

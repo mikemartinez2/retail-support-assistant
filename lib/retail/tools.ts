@@ -12,13 +12,8 @@ import {
 } from "./queries.ts";
 
 /**
- * The 6 read-only tools exposed to the AI agent.
- *
- * Security boundary rules:
- * 1. Every tool calls a fixed SELECT query from lib/retail/queries.ts.
- * 2. Order tools read `customerEmail` from the server-verified session cookie,
- *    so the model can never pass another customer's email as an argument.
- * 3. Dollar figures are formatted on the server so the model never divides cents.
+ * Six read-only tools exposed to the model.
+ * Order tools bind customerEmail from the server cookie, and dollar strings are formatted server-side.
  */
 
 export interface ToolContext {
